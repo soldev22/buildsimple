@@ -44,10 +44,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
                 </li>
                 <li>
                   <a
-                    href="#get-started"
+                    href="#project-chat"
                     className="rounded-full bg-white px-4 py-2 text-blue-700 transition-colors hover:bg-blue-50"
                   >
-                    Get started
+                    Plan a project
                   </a>
                 </li>
               </ul>

@@ -1,3 +1,5 @@
+import ProjectConversation from "./components/project-conversation";
+
 export default function Home() {
   return (
     <main id="top" className="flex flex-1 flex-col">
@@ -19,18 +21,16 @@ export default function Home() {
               className="mt-10 flex flex-col gap-4 sm:flex-row"
             >
               <a
-                href="#features"
+                href="#project-chat"
                 className="inline-flex min-h-12 items-center justify-center rounded-full bg-white px-6 font-semibold text-blue-700 shadow-lg shadow-blue-950/20 transition hover:bg-blue-50"
               >
-                Explore features
+                Tell us about your project
               </a>
               <a
-                href="https://nextjs.org/docs"
-                target="_blank"
-                rel="noopener noreferrer"
+                href="#features"
                 className="inline-flex min-h-12 items-center justify-center rounded-full border border-white/40 px-6 font-semibold text-white transition hover:bg-white/10"
               >
-                View documentation
+                Explore features
               </a>
             </div>
           </div>
@@ -45,6 +45,36 @@ export default function Home() {
               Start small, stay focused, and ship with confidence.
             </p>
           </div>
+        </div>
+      </section>
+
+      <section id="project-chat" className="bg-white py-20 sm:py-24">
+        <div className="mx-auto grid w-full max-w-6xl gap-10 px-6 lg:grid-cols-[0.7fr_1.3fr] lg:items-start lg:px-8">
+          <div className="lg:sticky lg:top-8">
+            <p className="font-semibold text-blue-700">Plan your build</p>
+            <h2 className="mt-2 text-3xl font-bold tracking-tight text-slate-950 sm:text-4xl">
+              Let’s talk about your project
+            </h2>
+            <p className="mt-5 text-lg leading-8 text-slate-600">
+              Answer six simple questions and we’ll turn your ideas into a clear
+              starter brief you can review.
+            </p>
+            <ul className="mt-7 space-y-3 text-slate-700">
+              {[
+                "Takes only a few minutes",
+                "No account needed",
+                "Your answers are not submitted",
+              ].map((item) => (
+                <li key={item} className="flex items-center gap-3">
+                  <span className="flex size-6 items-center justify-center rounded-full bg-blue-100 text-sm font-bold text-blue-700">
+                    ✓
+                  </span>
+                  {item}
+                </li>
+              ))}
+            </ul>
+          </div>
+          <ProjectConversation />
         </div>
       </section>
 
