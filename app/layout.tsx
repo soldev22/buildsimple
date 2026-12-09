@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import Link from "next/link";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -26,29 +27,37 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <body className="flex min-h-full flex-col bg-slate-50 text-slate-950">
         <header className="border-b border-blue-500/30 bg-blue-700 text-white shadow-sm">
           <div className="mx-auto flex w-full max-w-6xl items-center justify-between px-6 py-5 lg:px-8">
-            <a
-              href="#top"
+            <Link
+              href="/"
               className="text-xl font-bold tracking-tight transition-opacity hover:opacity-85"
             >
               BuildSimple
-            </a>
+            </Link>
             <nav aria-label="Main navigation">
-              <ul className="flex items-center gap-6 text-sm font-medium">
+              <ul className="flex items-center gap-4 text-sm font-medium sm:gap-6">
                 <li>
-                  <a
-                    href="#features"
+                  <Link
+                    href="/#features"
                     className="transition-colors hover:text-blue-100"
                   >
                     Features
-                  </a>
+                  </Link>
                 </li>
                 <li>
-                  <a
-                    href="#project-chat"
+                  <Link
+                    href="/dimensions"
+                    className="transition-colors hover:text-blue-100"
+                  >
+                    Photo measure
+                  </Link>
+                </li>
+                <li>
+                  <Link
+                    href="/#project-chat"
                     className="rounded-full bg-white px-4 py-2 text-blue-700 transition-colors hover:bg-blue-50"
                   >
                     Plan a project
-                  </a>
+                  </Link>
                 </li>
               </ul>
             </nav>

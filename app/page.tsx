@@ -49,24 +49,19 @@ export default function Home() {
       </section>
 
       <section id="project-chat" className="bg-white py-20 sm:py-24">
-        <div className="mx-auto grid w-full max-w-6xl gap-10 px-6 lg:grid-cols-[0.7fr_1.3fr] lg:items-start lg:px-8">
-          <div className="lg:sticky lg:top-8">
-            <p className="font-semibold text-blue-700">Plan your build</p>
-            <h2 className="mt-2 text-3xl font-bold tracking-tight text-slate-950 sm:text-4xl">
+        <div className="mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8">
+          <div className="mx-auto mb-10 max-w-3xl text-center">
+            <h2 className="text-4xl font-bold tracking-tight text-slate-950 sm:text-5xl">
               Let’s talk about your project
             </h2>
-            <p className="mt-5 text-lg leading-8 text-slate-600">
-              Answer six simple questions and we’ll turn your ideas into a clear
-              starter brief you can review.
-            </p>
-            <ul className="mt-7 space-y-3 text-slate-700">
+            <ul className="mt-7 flex flex-col justify-center gap-3 text-left text-lg text-slate-700 sm:flex-row sm:flex-wrap sm:gap-x-8">
               {[
                 "Takes only a few minutes",
                 "No account needed",
-                "Your answers are not submitted",
+                "Automatic BuildSimple review",
               ].map((item) => (
                 <li key={item} className="flex items-center gap-3">
-                  <span className="flex size-6 items-center justify-center rounded-full bg-blue-100 text-sm font-bold text-blue-700">
+                  <span className="flex size-7 items-center justify-center rounded-full bg-blue-100 text-base font-bold text-blue-700">
                     ✓
                   </span>
                   {item}

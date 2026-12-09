@@ -1,36 +1,176 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# BuildSimple
 
-## Getting Started
+BuildSimple is a Next.js project questionnaire that creates a project brief and
+optionally sends the non-contact project details to Microsoft Foundry for an
+AI-generated feasibility assessment, risks, recommendations, and follow-up
+questions.
 
-First, run the development server:
+## Local development
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+Install dependencies and copy the example environment file:
+
+```powershell
+npm install
+Copy-Item .env.example .env.local
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Configure these values in `.env.local`:
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```text
+AZURE_AI_ENDPOINT=https://<resource>.services.ai.azure.com
+AZURE_AI_MODEL_DEPLOYMENT=<deployment-name>
+AZURE_STORAGE_BLOB_ENDPOINT=https://<account>.blob.core.windows.net
+AZURE_STORAGE_CONTAINER=enquiries
+AZURE_STORAGE_DIMENSIONS_TABLE=dimensions
+AZURE_COSMOS_ENDPOINT=https://<account>.documents.azure.com:443/
+AZURE_COSMOS_DATABASE=buildsimple
+BUILDSIMPLE_DEFAULT_TENANT_ID=soldev-ltd
+AZURE_TENANT_ID=<azure-directory-id>
+AZURE_CLIENT_ID=<vercel-workload-application-id>
+AUTH_MICROSOFT_ENTRA_ID_ID=<application-client-id>
+AUTH_MICROSOFT_ENTRA_ID_SECRET=<development-client-secret>
+AUTH_MICROSOFT_ENTRA_ID_ISSUER=https://<tenant-id>.ciamlogin.com/<tenant-id>/v2.0
+AUTH_URL=http://localhost:3000
+AUTH_SECRET=<high-entropy-session-secret>
+# Temporary fallback only while Entra sign-in is being verified:
+POSTMARK_SERVER_TOKEN=<server-token>
+POSTMARK_FROM_EMAIL=<verified-sender>
+POSTMARK_MESSAGE_STREAM=outbound
+BUILDER_ENQUIRY_EMAIL=<temporary-builder-email>
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Generate `AUTH_SECRET` separately from the Entra client secret:
 
-## Learn More
+```powershell
+npx auth secret
+```
 
-To learn more about Next.js, take a look at the following resources:
+Sign in with the Azure CLI, select the subscription containing the Foundry
+resource, and start the app:
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```powershell
+az login
+npm run dev
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+The signed-in developer needs the `Foundry User` or `Cognitive Services OpenAI
+User` role on the Foundry account, plus `Storage Blob Data Contributor` and
+`Storage Table Data Contributor` on the storage account. The developer also
+needs `Cosmos DB Built-in Data Contributor` scoped to the BuildSimple database.
 
-## Deploy on Vercel
+Open [http://localhost:3000](http://localhost:3000).
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## Local photo dimensions
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+The `/dimensions` page is a client-side photo measurement tool. A client can:
+
+1. Select one or more photos into a local gallery.
+2. Choose a photo and draw a reference line over an item with a known size.
+3. Enter that reference size in millimetres.
+4. Draw additional lines to see approximate calculated dimensions.
+
+Before the client selects **Save project**, photos use browser object URLs and
+remain on the device. Cloud saving requires Microsoft Entra External ID
+authentication with a one-time email code and explicit use of the save button.
+Source photos are then stored in the private Blob container under an
+owner-scoped `dimension-projects/` prefix, while editable calibration and
+measurement data is stored in Cosmos DB. Clients can reopen their own projects;
+approved builder staff can view every project in their configured BuildSimple
+tenant. Each dimension set stores the selected BuildSimple enquiry ID, so
+photos, calibration lines, measurements, and the corporate project report
+remain grouped under the correct project rather than being matched by email
+alone. Saved projects remain until explicitly deleted.
+
+The page can also create a portable editable JSON file, an annotated image, and
+a PDF measurement sheet in the browser. Calculated dimensions are approximate
+because perspective changes scale across a photograph; the reference and
+measured lines should remain on the same flat surface.
+
+## Customer authentication
+
+Auth.js uses the `microsoft-entra-id` provider with the BuildSimple customer
+tenant and requests only `openid`, `profile`, and `email`. For local
+development, register this callback URL:
+
+```text
+http://localhost:3000/api/auth/callback/microsoft-entra-id
+```
+
+For the production Vercel deployment, set `AUTH_URL` to the deployment origin
+and register its HTTPS callback URL, for example:
+
+```text
+AUTH_URL=https://buildsimple-seven.vercel.app
+https://buildsimple-seven.vercel.app/api/auth/callback/microsoft-entra-id
+```
+
+The BuildSimple customer tenant's canonical issuer is:
+
+```text
+https://e92b9231-6cfb-4829-8763-1f4c01afc041.ciamlogin.com/e92b9231-6cfb-4829-8763-1f4c01afc041/v2.0
+```
+
+Entra application roles are read only from the signed token. `Builder` grants
+tenant-wide builder access, and `PlatformAdministrator` currently grants the
+same project access within the trusted server-configured tenant. Users without
+either privileged role are treated as clients, including new self-service
+sign-ups. Tenant membership comes from server configuration, never browser
+input. Assign privileged roles explicitly in Entra and do not infer them from
+email addresses.
+
+Existing email-owned Cosmos records remain available to the matching verified
+email during the migration. New authenticated dimension sets use the stable
+Entra subject as their owner. The old Postmark and Table Storage sign-in routes
+remain temporarily as a compatibility fallback and can be removed after the
+customer OTP flow is verified end to end.
+
+Keep the Entra client secret and `AUTH_SECRET` in a secure hosting secret store
+or Key Vault in production, rotate the development credential before it
+expires, use HTTPS, and add the deployed HTTPS callback URL to the app
+registration.
+
+## Azure resource authentication
+
+Vercel deployments use OIDC workload identity federation so the application
+does not store a long-lived Azure credential. Create a single-tenant Microsoft
+Entra app registration for the Vercel workload and add a federated credential
+with:
+
+```text
+Issuer: https://oidc.vercel.com/<vercel-team-slug>
+Subject: owner:<vercel-team-slug>:project:<vercel-project-name>:environment:production
+Audience: api://AzureADTokenExchange
+```
+
+Set the app registration's directory and application IDs in Vercel as
+`AZURE_TENANT_ID` and `AZURE_CLIENT_ID`. Grant its service principal `Foundry
+User` or `Cognitive Services OpenAI User` on the Foundry account, `Storage Blob
+Data Contributor` and `Storage Table Data Contributor` on the storage account,
+and `Cosmos DB Built-in Data Contributor` scoped to the BuildSimple database.
+Vercel also needs the remaining values from `.env.example` configured for the
+Production environment. Do not copy `.env.local` into source control.
+
+Local development continues to use `DefaultAzureCredential`, including the
+Azure CLI identity. A non-Vercel production host uses managed identity.
+
+Do not configure an API key. Model credentials are resolved only on the server
+and are never sent to the browser. Contact details are excluded from AI
+requests.
+
+Blob CORS must allow `GET`, `HEAD`, `PUT`, and `OPTIONS` from the deployed site
+origin so authenticated clients can use short-lived user-delegation SAS URLs.
+Do not use a wildcard production origin.
+
+Confirmed enquiries are saved as persistent BuildSimple projects after the
+client completes the assessment, answers any required clarification questions,
+adds final information, and checks the confirmation box. No enquiry email is
+sent. The generated corporate report is stored privately and made available as
+a download.
+
+## Validation
+
+```powershell
+npm run lint
+npm test
+npm run build
+```
