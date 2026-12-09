@@ -45,14 +45,6 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
                 </li>
                 <li>
                   <Link
-                    href="/dimensions"
-                    className="transition-colors hover:text-blue-100"
-                  >
-                    Photo measure
-                  </Link>
-                </li>
-                <li>
-                  <Link
                     href="/#project-chat"
                     className="rounded-full bg-white px-4 py-2 text-blue-700 transition-colors hover:bg-blue-50"
                   >

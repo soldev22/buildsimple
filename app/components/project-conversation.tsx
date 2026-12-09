@@ -1,7 +1,17 @@
 "use client";
 
 import Image from "next/image";
-import { ChangeEvent, FormEvent, useState } from "react";
+import { signIn as authSignIn, signOut as authSignOut } from "next-auth/react";
+import {
+  ChangeEvent,
+  FormEvent,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import PhotoDimensioner, {
+  type PhotoDimensionerHandle,
+} from "./photo-dimensioner";
 
 type ProjectStep = {
   key:
@@ -71,10 +81,9 @@ const projectSteps: ProjectStep[] = [
   },
   {
     key: "contact",
-    label: "Contact details",
-    question:
-      "Finally, add your name and email so this project can be saved to your account.",
-    placeholder: "Name and email address",
+    label: "Your name",
+    question: "Finally, what name should we use for this project?",
+    placeholder: "Your name",
   },
 ];
 
@@ -109,6 +118,11 @@ type UploadedPhoto = {
   description: string;
 };
 
+type CloudSession = {
+  email: string;
+  role: "builder" | "client" | "platformAdministrator";
+};
+
 const maximumPhotoSize = 5 * 1024 * 1024;
 const supportedPhotoTypes = new Set([
   "image/heic",
@@ -119,6 +133,9 @@ const supportedPhotoTypes = new Set([
 ]);
 
 export default function ProjectConversation() {
+  const [session, setSession] = useState<CloudSession | null>(null);
+  const [isSessionLoading, setIsSessionLoading] = useState(true);
+  const [authError, setAuthError] = useState("");
   const [currentStep, setCurrentStep] = useState(0);
   const [currentAnswer, setCurrentAnswer] = useState("");
   const [answers, setAnswers] = useState<ProjectAnswers>({});
@@ -137,13 +154,61 @@ export default function ProjectConversation() {
   const [isSent, setIsSent] = useState(false);
   const [photos, setPhotos] = useState<ProjectPhoto[]>([]);
   const [photoError, setPhotoError] = useState("");
+  const [measurementStepComplete, setMeasurementStepComplete] = useState(false);
+  const [measurementSaveError, setMeasurementSaveError] = useState("");
   const [reportDownload, setReportDownload] = useState<{
     url: string;
     fileName: string;
   } | null>(null);
+  const dimensionerRef = useRef<PhotoDimensionerHandle>(null);
 
   const isComplete = currentStep === projectSteps.length;
   const activeStep = projectSteps[currentStep];
+
+  useEffect(() => {
+    async function loadSession() {
+      try {
+        const response = await fetch("/api/dimension-auth/session");
+        const result = (await response.json()) as {
+          session?: CloudSession | null;
+          error?: string;
+        };
+        if (!response.ok) {
+          throw new Error(result.error ?? "Your secure session could not be loaded.");
+        }
+        setSession(result.session ?? null);
+      } catch (error) {
+        setAuthError(
+          error instanceof Error
+            ? error.message
+            : "Your secure session could not be loaded.",
+        );
+      } finally {
+        setIsSessionLoading(false);
+      }
+    }
+
+    void loadSession();
+  }, []);
+
+  async function beginSignIn() {
+    setAuthError("");
+    try {
+      await authSignIn("microsoft-entra-id", {
+        redirectTo: "/#project-chat",
+      });
+    } catch (error) {
+      setAuthError(
+        error instanceof Error
+          ? error.message
+          : "Secure sign-in could not be started.",
+      );
+    }
+  }
+
+  async function signOut() {
+    await authSignOut({ redirectTo: "/#project-chat" });
+  }
 
   function submitAnswer(answer: string) {
     const trimmedAnswer = answer.trim();
@@ -187,6 +252,8 @@ export default function ProjectConversation() {
     }
     setPhotos([]);
     setPhotoError("");
+    setMeasurementStepComplete(false);
+    setMeasurementSaveError("");
     setReportDownload(null);
     setCurrentStep(0);
   }
@@ -403,6 +470,15 @@ export default function ProjectConversation() {
         url: reportUrl,
         fileName: result.reportFileName,
       });
+      try {
+        await dimensionerRef.current?.saveToProject(result.enquiryId);
+      } catch (error) {
+        setMeasurementSaveError(
+          error instanceof Error
+            ? `The project was saved, but its photo measurements were not: ${error.message}`
+            : "The project was saved, but its photo measurements could not be saved.",
+        );
+      }
       setIsSent(true);
     } catch (error) {
       setSendError(
@@ -411,6 +487,43 @@ export default function ProjectConversation() {
     } finally {
       setIsSending(false);
     }
+  }
+
+  if (isSessionLoading) {
+    return (
+      <div className="rounded-3xl border border-blue-100 bg-white p-8 text-center shadow-xl shadow-blue-950/10">
+        <p className="font-semibold text-blue-900">Checking your secure session...</p>
+      </div>
+    );
+  }
+
+  if (!session) {
+    return (
+      <div className="rounded-3xl border border-blue-100 bg-white p-8 text-center shadow-xl shadow-blue-950/10 sm:p-12">
+        <span className="mx-auto flex size-12 items-center justify-center rounded-full bg-blue-100 text-sm font-bold text-blue-700">
+          ID
+        </span>
+        <h3 className="mt-5 text-2xl font-semibold text-slate-950">
+          Sign in to plan your project
+        </h3>
+        <p className="mx-auto mt-3 max-w-xl leading-7 text-slate-600">
+          Microsoft Entra verifies your email with a one-time code so your
+          project, photos, and measurements stay connected to your account.
+        </p>
+        <button
+          type="button"
+          onClick={() => void beginSignIn()}
+          className="mt-6 min-h-12 rounded-full bg-blue-700 px-6 font-semibold text-white transition hover:bg-blue-800"
+        >
+          Sign in securely
+        </button>
+        {authError ? (
+          <p className="mt-4 text-sm font-medium text-red-700" role="alert">
+            {authError}
+          </p>
+        ) : null}
+      </div>
+    );
   }
 
   return (
@@ -439,10 +552,16 @@ export default function ProjectConversation() {
             </div>
           </div>
         </div>
-        <span className="flex items-center gap-2 text-sm text-blue-100">
-          <span className="size-2.5 rounded-full bg-emerald-300" />
-          Online
-        </span>
+        <div className="text-right text-sm">
+          <p className="text-blue-100">{session.email}</p>
+          <button
+            type="button"
+            onClick={() => void signOut()}
+            className="font-semibold text-white hover:text-blue-100"
+          >
+            Sign out
+          </button>
+        </div>
       </div>
 
       <div
@@ -687,11 +806,18 @@ export default function ProjectConversation() {
                           </h4>
                           <p className="mt-1 text-sm leading-6 text-emerald-900">
                             Your confirmed project has been saved securely and
-                            is ready to download. Sign in with the same email
-                            address to attach dimensioned photos later.
+                            is ready to download with its photo measurements.
                           </p>
+                          {measurementSaveError ? (
+                            <p
+                              className="mt-4 rounded-xl bg-amber-100 px-4 py-3 text-sm font-medium text-amber-950"
+                              role="alert"
+                            >
+                              {measurementSaveError}
+                            </p>
+                          ) : null}
                           {reportDownload ? (
-                            <div className="mt-5 flex flex-col justify-center gap-3 sm:flex-row">
+                            <div className="mt-5 flex justify-center">
                               <a
                                 href={reportDownload.url}
                                 download={reportDownload.fileName}
@@ -699,16 +825,38 @@ export default function ProjectConversation() {
                               >
                                 Download project report
                               </a>
-                              <a
-                                href="/dimensions"
-                                className="inline-flex min-h-11 items-center justify-center rounded-full border border-emerald-300 bg-white px-5 text-sm font-semibold text-emerald-800 transition hover:bg-emerald-100"
-                              >
-                                Add dimensioned photos
-                              </a>
                             </div>
                           ) : null}
                         </div>
                       ) : (
+                        <>
+                        <div
+                          className={
+                            measurementStepComplete ? "hidden" : "space-y-5"
+                          }
+                        >
+                          <div className="rounded-2xl border border-blue-200 bg-blue-50 p-5">
+                            <p className="text-xs font-bold uppercase tracking-wide text-blue-700">
+                              Optional project step
+                            </p>
+                            <h4 className="mt-2 text-xl font-semibold text-blue-950">
+                              Add and measure project photos
+                            </h4>
+                            <p className="mt-2 text-sm leading-6 text-blue-900">
+                              Add photos, mark a known reference, and draw
+                              approximate measurements before final confirmation.
+                            </p>
+                          </div>
+                          <PhotoDimensioner ref={dimensionerRef} embedded />
+                          <button
+                            type="button"
+                            onClick={() => setMeasurementStepComplete(true)}
+                            className="inline-flex min-h-12 w-full items-center justify-center rounded-full bg-blue-700 px-6 font-semibold text-white transition hover:bg-blue-800"
+                          >
+                            Continue to final confirmation
+                          </button>
+                        </div>
+                        {measurementStepComplete ? (
                         <form
                           onSubmit={sendEnquiry}
                           className="overflow-hidden rounded-3xl border-2 border-blue-200 bg-gradient-to-b from-blue-50 to-white shadow-sm"
@@ -887,6 +1035,8 @@ export default function ProjectConversation() {
                             ) : null}
                           </div>
                         </form>
+                        ) : null}
+                        </>
                       )}
                     </>
                   )}

@@ -60,26 +60,26 @@ needs `Cosmos DB Built-in Data Contributor` scoped to the BuildSimple database.
 
 Open [http://localhost:3000](http://localhost:3000).
 
-## Local photo dimensions
+## Authenticated project planning and photo dimensions
 
-The `/dimensions` page is a client-side photo measurement tool. A client can:
+The **Plan a project** workflow requires Microsoft Entra External ID sign-in
+before the questionnaire opens. After completing the project brief and its
+assessment, a client can optionally:
 
 1. Select one or more photos into a local gallery.
 2. Choose a photo and draw a reference line over an item with a known size.
 3. Enter that reference size in millimetres.
 4. Draw additional lines to see approximate calculated dimensions.
+5. Continue to final confirmation and save the project with its measurements.
 
-Before the client selects **Save project**, photos use browser object URLs and
-remain on the device. Cloud saving requires Microsoft Entra External ID
-authentication with a one-time email code and explicit use of the save button.
-Source photos are then stored in the private Blob container under an
-owner-scoped `dimension-projects/` prefix, while editable calibration and
-measurement data is stored in Cosmos DB. Clients can reopen their own projects;
-approved builder staff can view every project in their configured BuildSimple
-tenant. Each dimension set stores the selected BuildSimple enquiry ID, so
-photos, calibration lines, measurements, and the corporate project report
-remain grouped under the correct project rather than being matched by email
-alone. Saved projects remain until explicitly deleted.
+Before final confirmation, photos use browser object URLs and remain on the
+device. Confirming the project stores source photos in the private Blob
+container under an owner-scoped `dimension-projects/` prefix and editable
+calibration and measurement data in Cosmos DB. Ownership comes from the
+verified Entra subject and email, not browser input. Clients can reopen their
+own projects; approved builder staff can view every project in their configured
+BuildSimple tenant. The legacy `/dimensions` URL redirects to the integrated
+project-planning workflow.
 
 The page can also create a portable editable JSON file, an annotated image, and
 a PDF measurement sheet in the browser. Calculated dimensions are approximate
@@ -119,10 +119,9 @@ input. Assign privileged roles explicitly in Entra and do not infer them from
 email addresses.
 
 Existing email-owned Cosmos records remain available to the matching verified
-email during the migration. New authenticated dimension sets use the stable
-Entra subject as their owner. The old Postmark and Table Storage sign-in routes
-remain temporarily as a compatibility fallback and can be removed after the
-customer OTP flow is verified end to end.
+email during the migration. New authenticated projects and dimension sets use
+the stable Entra subject as their owner. The project-planning workflow accepts
+only a full Microsoft Entra session.
 
 Keep the Entra client secret and `AUTH_SECRET` in a secure hosting secret store
 or Key Vault in production, rotate the development credential before it

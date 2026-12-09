@@ -6,7 +6,8 @@ import { deleteDimensionSession } from "@/lib/server/dimension-store";
 import { cookies } from "next/headers";
 
 export async function GET() {
-  return Response.json({ session: await requireDimensionSession() });
+  const session = await requireDimensionSession();
+  return Response.json({ session: session?.subject ? session : null });
 }
 
 export async function DELETE(request: Request) {

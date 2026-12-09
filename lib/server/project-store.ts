@@ -116,6 +116,7 @@ async function queryDocuments<T>(
 
 export async function saveProjectEnquiry(input: {
   id: string;
+  ownerId: string;
   ownerEmail: string;
   name: string;
   projectType: string;
@@ -130,7 +131,7 @@ export async function saveProjectEnquiry(input: {
     type: "project",
     schemaVersion: 1,
     tenantId: input.tenantId || getDefaultTenantId(),
-    ownerId: ownerIdForEmail(input.ownerEmail),
+    ownerId: input.ownerId,
     ownerEmail: input.ownerEmail.trim().toLowerCase(),
     name: input.name,
     projectType: input.projectType,

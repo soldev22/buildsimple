@@ -2,6 +2,7 @@ import {
   AZURE_AI_SCOPE,
   getAzureCredential,
 } from "@/lib/server/azure-credential";
+import { requireDimensionSession } from "@/lib/server/dimension-auth";
 
 type ProjectBrief = {
   projectType: string;
@@ -156,6 +157,14 @@ function parseAssessment(
 }
 
 export async function POST(request: Request) {
+  const session = await requireDimensionSession();
+  if (!session?.subject) {
+    return Response.json(
+      { error: "Sign in securely before planning a project." },
+      { status: 401 },
+    );
+  }
+
   const endpoint = process.env.AZURE_AI_ENDPOINT;
   const deployment = process.env.AZURE_AI_MODEL_DEPLOYMENT;
 

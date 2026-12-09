@@ -3,6 +3,7 @@ import {
   getAzureCredential,
 } from "@/lib/server/azure-credential";
 import { saveProjectEnquiry } from "@/lib/server/project-store";
+import { requireDimensionSession } from "@/lib/server/dimension-auth";
 import { createEnquiryReport } from "@/lib/server/enquiry-report";
 import {
   createPhotoReadUrl,
@@ -512,6 +513,13 @@ export async function POST(request: Request) {
   if (request.headers.get("origin") !== new URL(request.url).origin) {
     return Response.json({ error: "The enquiry request is not allowed." }, { status: 403 });
   }
+  const session = await requireDimensionSession();
+  if (!session?.subject) {
+    return Response.json(
+      { error: "Sign in securely before saving a project." },
+      { status: 401 },
+    );
+  }
 
   let enquiry: Enquiry | null;
   try {
@@ -528,6 +536,7 @@ export async function POST(request: Request) {
   try {
     const completedEnquiry: CompletedEnquiry = {
       ...enquiry,
+      contact: `${enquiry.contact} <${session.email}>`,
       photos: await reviewPhotos(enquiry.photos),
     };
     const report = await createEnquiryReport({
@@ -540,13 +549,7 @@ export async function POST(request: Request) {
     });
     const reportBase64 = Buffer.from(report).toString("base64");
     const reportFileName = `BuildSimple-${enquiry.projectType.replace(/[^\w-]+/g, "-")}-enquiry.pdf`;
-    const ownerEmail = replyAddress(enquiry.contact)?.toLowerCase();
-    if (!ownerEmail) {
-      return Response.json(
-        { error: "Include a valid email address in the contact details." },
-        { status: 400 },
-      );
-    }
+    const ownerEmail = session.email;
     const enquiryId = crypto.randomUUID();
     const reportBlobName = await uploadProjectReport(
       ownerEmail,
@@ -555,6 +558,7 @@ export async function POST(request: Request) {
     );
     await saveProjectEnquiry({
       id: enquiryId,
+      ownerId: session.subject,
       ownerEmail,
       name: `${enquiry.projectType} in ${enquiry.location}`,
       projectType: enquiry.projectType,
@@ -570,6 +574,7 @@ export async function POST(request: Request) {
         })),
       }),
       reportBlobName,
+      tenantId: session.tenantId,
     });
 
     return Response.json({

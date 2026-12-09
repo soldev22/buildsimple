@@ -4,8 +4,10 @@ import Image from "next/image";
 import { signIn as authSignIn, signOut as authSignOut } from "next-auth/react";
 import {
   ChangeEvent,
+  forwardRef,
   PointerEvent as ReactPointerEvent,
   useEffect,
+  useImperativeHandle,
   useRef,
   useState,
 } from "react";
@@ -61,6 +63,14 @@ type SavedEnquiry = {
   updatedAt: string;
 };
 
+export type PhotoDimensionerHandle = {
+  saveToProject: (enquiryId: string) => Promise<void>;
+};
+
+type PhotoDimensionerProps = {
+  embedded?: boolean;
+};
+
 type StoredPhoto = Omit<LocalPhoto, "url" | "file"> & {
   blobName: string;
   readUrl?: string;
@@ -110,7 +120,10 @@ function formatMillimetres(value: number) {
   return `${Math.round(value)} mm`;
 }
 
-export default function PhotoDimensioner() {
+const PhotoDimensioner = forwardRef<
+  PhotoDimensionerHandle,
+  PhotoDimensionerProps
+>(function PhotoDimensioner({ embedded = false }, ref) {
   const [photos, setPhotos] = useState<LocalPhoto[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [mode, setMode] = useState<DrawingMode>("calibrate");
@@ -157,7 +170,7 @@ export default function PhotoDimensioner() {
         };
         const activeSession = result.session ?? null;
         setSession(activeSession);
-        if (activeSession) {
+        if (activeSession && !embedded) {
           const [projectsResponse, enquiriesResponse] = await Promise.all([
             fetch("/api/dimension-projects"),
             fetch("/api/project-enquiries"),
@@ -192,7 +205,7 @@ export default function PhotoDimensioner() {
     }
 
     void initializeSession();
-  }, []);
+  }, [embedded]);
 
   async function loadProjects() {
     const response = await fetch("/api/dimension-projects");
@@ -452,18 +465,15 @@ export default function PhotoDimensioner() {
     return prepared.blobName;
   }
 
-  async function saveProject() {
+  async function persistProject(targetEnquiryId: string) {
     if (!session) {
-      setCloudMessage("Sign in before saving this project.");
-      return;
+      throw new Error("Sign in before saving this project.");
     }
     if (photos.length === 0) {
-      setCloudMessage("Add at least one photo before saving.");
       return;
     }
-    if (!enquiryId) {
-      setCloudMessage("Choose the BuildSimple project these photos belong to.");
-      return;
+    if (!targetEnquiryId) {
+      throw new Error("Choose the BuildSimple project these photos belong to.");
     }
 
     setIsSaving(true);
@@ -489,7 +499,7 @@ export default function PhotoDimensioner() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           id: currentProjectId,
-          enquiryId,
+          enquiryId: targetEnquiryId,
           name: projectName,
           data,
         }),
@@ -508,18 +518,34 @@ export default function PhotoDimensioner() {
         }),
       );
       setProjectId(result.project.id);
+      setEnquiryId(targetEnquiryId);
       setCloudMessage("Project saved securely.");
-      await loadProjects();
+      if (!embedded) {
+        await loadProjects();
+      }
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function saveProject() {
+    try {
+      await persistProject(enquiryId);
     } catch (saveError) {
       setCloudMessage(
         saveError instanceof Error
           ? saveError.message
           : "The project could not be saved.",
       );
-    } finally {
-      setIsSaving(false);
     }
   }
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      saveToProject: persistProject,
+    }),
+  );
 
   async function openProject(id: string) {
     setCloudMessage("");
@@ -774,6 +800,7 @@ export default function PhotoDimensioner() {
 
   return (
     <div className="space-y-6">
+      {!embedded ? (
       <section className="rounded-3xl border border-blue-100 bg-white p-5 shadow-sm sm:p-7">
         <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
           <div className="max-w-2xl">
@@ -962,6 +989,7 @@ export default function PhotoDimensioner() {
           </p>
         ) : null}
       </section>
+      ) : null}
 
       <section className="rounded-3xl border border-blue-100 bg-white p-5 shadow-sm sm:p-7">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
@@ -970,8 +998,8 @@ export default function PhotoDimensioner() {
               Your photo gallery
             </h2>
             <p className="mt-1 text-sm leading-6 text-slate-600">
-              Photos are opened in your browser and are not uploaded or sent
-              anywhere.
+              Photos remain in your browser until you confirm and save the
+              project.
             </p>
           </div>
           <label className="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-full bg-blue-700 px-5 text-sm font-semibold text-white transition hover:bg-blue-800">
@@ -1296,4 +1324,6 @@ export default function PhotoDimensioner() {
       </div>
     </div>
   );
-}
+});
+
+export default PhotoDimensioner;

@@ -24,7 +24,7 @@ export default function Home() {
                 href="#project-chat"
                 className="inline-flex min-h-12 items-center justify-center rounded-full bg-white px-6 font-semibold text-blue-700 shadow-lg shadow-blue-950/20 transition hover:bg-blue-50"
               >
-                Tell us about your project
+                Plan your project securely
               </a>
               <a
                 href="#features"
@@ -57,7 +57,7 @@ export default function Home() {
             <ul className="mt-7 flex flex-col justify-center gap-3 text-left text-lg text-slate-700 sm:flex-row sm:flex-wrap sm:gap-x-8">
               {[
                 "Takes only a few minutes",
-                "No account needed",
+                "Secure email sign-in",
                 "Automatic BuildSimple review",
               ].map((item) => (
                 <li key={item} className="flex items-center gap-3">

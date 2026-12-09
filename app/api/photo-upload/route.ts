@@ -1,4 +1,5 @@
 import { createPhotoUploadUrl } from "@/lib/server/enquiry-storage";
+import { requireDimensionSession } from "@/lib/server/dimension-auth";
 
 const maximumPhotoSize = 5 * 1024 * 1024;
 const supportedPhotoTypes = new Set([
@@ -10,6 +11,13 @@ const supportedPhotoTypes = new Set([
 ]);
 
 export async function POST(request: Request) {
+  const session = await requireDimensionSession();
+  if (!session?.subject) {
+    return Response.json(
+      { error: "Sign in securely before uploading project photos." },
+      { status: 401 },
+    );
+  }
   if (request.headers.get("origin") !== new URL(request.url).origin) {
     return Response.json({ error: "The upload request is not allowed." }, { status: 403 });
   }
