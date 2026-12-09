@@ -8,6 +8,8 @@ import { getVercelOidcToken } from "@vercel/oidc";
 
 let credential: TokenCredential | undefined;
 
+export const AZURE_AI_SCOPE = "https://ai.azure.com/.default";
+
 function requiredEnvironmentValue(name: string) {
   const value = process.env[name]?.trim();
   if (!value) {

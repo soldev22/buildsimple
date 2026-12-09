@@ -1,4 +1,7 @@
-import { getAzureCredential } from "@/lib/server/azure-credential";
+import {
+  AZURE_AI_SCOPE,
+  getAzureCredential,
+} from "@/lib/server/azure-credential";
 
 type ProjectBrief = {
   projectType: string;
@@ -182,9 +185,7 @@ export async function POST(request: Request) {
   try {
     const { brief, round, followUpAnswers } = assessmentRequest;
     const isFinalRound = round === 3;
-    const accessToken = await getAzureCredential().getToken(
-      "https://cognitiveservices.azure.com/.default",
-    );
+    const accessToken = await getAzureCredential().getToken(AZURE_AI_SCOPE);
 
     if (!accessToken) {
       throw new Error("Azure Identity returned no access token.");

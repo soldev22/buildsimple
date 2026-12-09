@@ -1,4 +1,7 @@
-import { getAzureCredential } from "@/lib/server/azure-credential";
+import {
+  AZURE_AI_SCOPE,
+  getAzureCredential,
+} from "@/lib/server/azure-credential";
 import { saveProjectEnquiry } from "@/lib/server/project-store";
 import { createEnquiryReport } from "@/lib/server/enquiry-report";
 import {
@@ -487,9 +490,7 @@ async function reviewPhotos(photos: PhotoReference[]) {
     return [];
   }
 
-  const accessToken = await getAzureCredential().getToken(
-    "https://cognitiveservices.azure.com/.default",
-  );
+  const accessToken = await getAzureCredential().getToken(AZURE_AI_SCOPE);
   if (!accessToken) {
     throw new Error("Azure Identity returned no access token.");
   }
