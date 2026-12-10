@@ -56,7 +56,7 @@ export async function POST(request: Request) {
 
   try {
     return Response.json(
-      await createPhotoUploadUrl(candidate.fileName.trim()),
+      await createPhotoUploadUrl(session.subject, candidate.fileName.trim()),
     );
   } catch (error) {
     console.error("Unable to create a project photo upload.", error);

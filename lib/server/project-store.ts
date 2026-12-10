@@ -147,6 +147,46 @@ export async function saveProjectEnquiry(input: {
   return document;
 }
 
+export async function updateProjectEnquiry(
+  session: DimensionSession,
+  id: string,
+  input: {
+    name: string;
+    projectType: string;
+    location: string;
+    data: string;
+  },
+) {
+  const existing = await getProjectEnquiry(session, id);
+  if (!existing) {
+    return null;
+  }
+  const document: ProjectDocument = {
+    ...existing,
+    name: input.name,
+    projectType: input.projectType,
+    location: input.location,
+    data: input.data,
+    updatedAt: new Date().toISOString(),
+  };
+  await getCosmosContainers().projects.items.upsert(document);
+  return document;
+}
+
+export async function deleteProjectEnquiry(
+  session: DimensionSession,
+  id: string,
+) {
+  const project = await getProjectEnquiry(session, id);
+  if (!project) {
+    return null;
+  }
+  await getCosmosContainers()
+    .projects.item(id, sessionTenantId(session))
+    .delete();
+  return project;
+}
+
 export async function listProjectEnquiries(session: DimensionSession) {
   const tenantId = sessionTenantId(session);
   const query: SqlQuerySpec =

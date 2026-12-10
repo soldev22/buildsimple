@@ -62,15 +62,25 @@ Open [http://localhost:3000](http://localhost:3000).
 
 ## Authenticated project planning and photo dimensions
 
-The **Plan a project** workflow requires Microsoft Entra External ID sign-in
-before the questionnaire opens. After completing the project brief and its
-assessment, a client can optionally:
+The `/plan-project` **Plan a project** workflow requires Microsoft Entra
+External ID sign-in before the questionnaire opens. After completing the
+project brief, including the approximate property age and main construction
+type, a client can request an assessment. The assessment is kept out of the
+creation-page summary and is included in the saved report. In the image-upload
+panel, the client can optionally:
 
 1. Select one or more photos into a local gallery.
 2. Choose a photo and draw a reference line over an item with a known size.
 3. Enter that reference size in millimetres.
 4. Draw additional lines to see approximate calculated dimensions.
-5. Continue to final confirmation and save the project with its measurements.
+5. Continue from the image panel to final confirmation and save the project
+   with its measurements.
+
+Before final confirmation, the client must either mark the project as having no
+images or add and describe at least one project image. Image measurement is
+available only within this image-upload panel. The panel accepts both file
+selection and drag-and-drop. Included images are stored privately and embedded
+in the generated corporate report.
 
 Before final confirmation, photos use browser object URLs and remain on the
 device. Confirming the project stores source photos in the private Blob
@@ -78,8 +88,9 @@ container under an owner-scoped `dimension-projects/` prefix and editable
 calibration and measurement data in Cosmos DB. Ownership comes from the
 verified Entra subject and email, not browser input. Clients can reopen their
 own projects; approved builder staff can view every project in their configured
-BuildSimple tenant. The legacy `/dimensions` URL redirects to the integrated
-project-planning workflow.
+BuildSimple tenant. Saved report management is available from the authenticated
+`/dashboard` route, while `/plan-project` remains focused on creating a new
+project. The legacy `/dimensions` URL redirects to `/plan-project`.
 
 The page can also create a portable editable JSON file, an annotated image, and
 a PDF measurement sheet in the browser. Calculated dimensions are approximate
@@ -161,10 +172,38 @@ origin so authenticated clients can use short-lived user-delegation SAS URLs.
 Do not use a wildcard production origin.
 
 Confirmed enquiries are saved as persistent BuildSimple projects after the
-client completes the assessment, answers any required clarification questions,
-adds final information, and checks the confirmation box. No enquiry email is
-sent. The generated corporate report is stored privately and made available as
-a download.
+client enters minimal applicant address details, explicitly requests the
+assessment, answers any simple clarification questions, adds final information,
+and checks the confirmation box. A blocking progress panel remains visible
+while the report is generated. No enquiry email is sent. The generated
+corporate report is stored privately and made available as a download. Report
+section 1 contains the applicant details, and project images have their own
+isolated section. Signed-in users can reopen saved reports, edit the structured
+project details, clarifications, assessment, photos, and linked measurements,
+then regenerate the PDF with all retained and newly added pictures. Deleting a
+project requires confirmation and permanently removes its report, project
+photos, measurement sets, and measurement photos. Clients can manage only their
+own projects; approved builder staff can manage projects in their tenant.
+
+Cost estimates are optional rather than part of the assessment flow. When
+creating or regenerating a report, the user can request an early UK economy
+target while retaining the client's stated requirements. Before preparing
+requested pricing, BuildSimple compares the brief and follow-up answers with
+the uploaded-photo descriptions and cautious visual observations, recording
+material contradictions or uncertainties for the report. The application
+calculates one target per work package at 75 percent of the midpoint of the
+initial planning range, then calculates subtotal, contingency, VAT, and the
+total deterministically. Local price variation commentary is not displayed.
+Selected reports clearly state that the target is planning guidance rather than
+a contractor quotation.
+
+Saved projects with an estimate also provide a persistent, preview-only cost
+challenge chat on the dashboard. Clients can ask what-if questions about scope
+changes and compare the recalculated scenario with the saved baseline. The
+scenario does not alter the report estimate, and potentially mandatory
+accessibility, safety, planning, building-control, structural, or energy work is
+flagged for professional or authority confirmation rather than silently
+removed.
 
 ## Validation
 

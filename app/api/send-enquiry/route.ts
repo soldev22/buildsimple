@@ -8,8 +8,14 @@ import { createEnquiryReport } from "@/lib/server/enquiry-report";
 import {
   createPhotoReadUrl,
   downloadPhoto,
+  isOwnedProjectPhotoBlob,
   uploadProjectReport,
 } from "@/lib/server/enquiry-storage";
+import {
+  parseCostEstimate,
+  type CostEstimate,
+} from "@/lib/cost-estimate";
+import { createEvidenceCheckedEstimate } from "@/lib/server/project-costing";
 import sharp from "sharp";
 
 type FollowUpAnswer = {
@@ -22,6 +28,8 @@ type ProjectAssessment = {
   feasibility: string;
   risks: string[];
   recommendations: string[];
+  estimate: CostEstimate | null;
+  evidenceCheck: string[];
 };
 
 type PhotoReference = {
@@ -32,6 +40,7 @@ type PhotoReference = {
 };
 
 type ReviewedPhoto = PhotoReference & {
+  reportImage: Uint8Array;
   observation: string;
   secureUrl: string;
 };
@@ -40,12 +49,19 @@ type Enquiry = {
   projectType: string;
   budget: string;
   timeline: string;
+  propertyAge: string;
+  buildType: string;
   location: string;
   requirements: string;
   contact: string;
+  addressLine: string;
+  townOrCity: string;
+  postcode: string;
   additionalInformation: string;
   followUpAnswers: FollowUpAnswer[];
   assessment: ProjectAssessment;
+  includeCostEstimate: boolean;
+  imageDecision: "none" | "included";
   photos: PhotoReference[];
   confirmed: true;
 };
@@ -87,17 +103,26 @@ function parseEnquiry(value: unknown): Enquiry | null {
 
   const candidate = value as Record<string, unknown>;
   const assessment = candidate.assessment as Record<string, unknown> | undefined;
+  const estimate = parseCostEstimate(assessment?.estimate);
 
   if (
     !isText(candidate.projectType) ||
     !isText(candidate.budget) ||
     !isText(candidate.timeline) ||
+    !isText(candidate.propertyAge) ||
+    !isText(candidate.buildType) ||
     !isText(candidate.location) ||
-    !isText(candidate.requirements) ||
+    !isText(candidate.requirements, 4_000) ||
     !isText(candidate.contact) ||
+    !isText(candidate.addressLine, 200) ||
+    !isText(candidate.townOrCity, 120) ||
+    !isText(candidate.postcode, 20) ||
     typeof candidate.additionalInformation !== "string" ||
     candidate.additionalInformation.length > 4_000 ||
+    (candidate.imageDecision !== "none" &&
+      candidate.imageDecision !== "included") ||
     candidate.confirmed !== true ||
+    typeof candidate.includeCostEstimate !== "boolean" ||
     !Array.isArray(candidate.followUpAnswers) ||
     candidate.followUpAnswers.length > 12 ||
     !Array.isArray(candidate.photos) ||
@@ -105,7 +130,10 @@ function parseEnquiry(value: unknown): Enquiry | null {
     !isText(assessment.summary, 4_000) ||
     !isText(assessment.feasibility, 4_000) ||
     !isStringArray(assessment.risks) ||
-    !isStringArray(assessment.recommendations)
+    !isStringArray(assessment.recommendations) ||
+    (assessment.estimate !== null &&
+      typeof assessment.estimate !== "undefined" &&
+      !estimate)
   ) {
     return null;
   }
@@ -119,7 +147,7 @@ function parseEnquiry(value: unknown): Enquiry | null {
     }
 
     const answer = item as Record<string, unknown>;
-    if (!isText(answer.question, 1_000) || !isText(answer.answer)) {
+    if (!isText(answer.question, 1_000) || !isText(answer.answer, 4_000)) {
       return null;
     }
 
@@ -137,7 +165,9 @@ function parseEnquiry(value: unknown): Enquiry | null {
     const photo = item as Record<string, unknown>;
     if (
       typeof photo.blobName !== "string" ||
-      !/^project-photos\/[0-9a-f-]{36}\/[\w.-]+$/i.test(photo.blobName) ||
+      !/^project-photos\/(?:[0-9a-f]{32}\/)?[0-9a-f-]{36}\/[\w.-]+$/i.test(
+        photo.blobName,
+      ) ||
       !isText(photo.originalName, 255) ||
       typeof photo.contentType !== "string" ||
       !supportedPhotoTypes.has(photo.contentType) ||
@@ -153,15 +183,27 @@ function parseEnquiry(value: unknown): Enquiry | null {
       description: photo.description.trim(),
     });
   }
+  if (
+    (candidate.imageDecision === "none" && photos.length > 0) ||
+    (candidate.imageDecision === "included" && photos.length === 0)
+  ) {
+    return null;
+  }
 
   return {
     projectType: candidate.projectType.trim(),
     budget: candidate.budget.trim(),
     timeline: candidate.timeline.trim(),
+    propertyAge: candidate.propertyAge.trim(),
+    buildType: candidate.buildType.trim(),
     location: candidate.location.trim(),
     requirements: candidate.requirements.trim(),
     contact: candidate.contact.trim(),
+    addressLine: candidate.addressLine.trim(),
+    townOrCity: candidate.townOrCity.trim(),
+    postcode: candidate.postcode.trim().toUpperCase(),
     additionalInformation: candidate.additionalInformation.trim(),
+    imageDecision: candidate.imageDecision,
     followUpAnswers,
     photos,
     assessment: {
@@ -169,7 +211,10 @@ function parseEnquiry(value: unknown): Enquiry | null {
       feasibility: assessment.feasibility.trim(),
       risks: assessment.risks.map((item) => item.trim()),
       recommendations: assessment.recommendations.map((item) => item.trim()),
+      estimate,
+      evidenceCheck: [],
     },
+    includeCostEstimate: candidate.includeCostEstimate,
     confirmed: true,
   };
 }
@@ -221,13 +266,13 @@ export function formatEnquiryText(enquiry: CompletedEnquiry) {
     `Contact details: ${enquiry.contact}`,
     "",
     "FOLLOW-UP DETAILS",
-    followUps || "No follow-up answers supplied.",
+    followUps || "Nothing provided",
     "",
     "ANY OTHER INFORMATION",
-    enquiry.additionalInformation || "None supplied.",
+    enquiry.additionalInformation || "Nothing provided",
     "",
     "PROJECT PHOTOS",
-    photos || "No photos supplied.",
+    photos || "Nothing provided",
     "",
     "FINAL BUILDSIMPLE ASSESSMENT",
     `Summary: ${enquiry.assessment.summary}`,
@@ -364,14 +409,14 @@ export function formatEnquiryHtml(enquiry: CompletedEnquiry) {
             <tr>
               <td style="padding: 24px 32px 8px;">
                 <h2 style="color: #0f172a; font-size: 20px; margin: 0 0 16px;">Clarification details</h2>
-                ${followUps || '<p style="color: #64748b; font-size: 15px;">No follow-up answers were needed.</p>'}
+                ${followUps || '<p style="color: #64748b; font-size: 15px;">Nothing provided</p>'}
               </td>
             </tr>
             <tr>
               <td style="padding: 20px 32px 8px;">
                 <div style="background: #fffbeb; border: 1px solid #fde68a; border-radius: 14px; padding: 18px;">
                   <div style="color: #92400e; font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;">Other information</div>
-                  <div style="color: #78350f; font-size: 15px; line-height: 1.7; margin-top: 6px;">${escapeHtml(enquiry.additionalInformation || "None supplied.")}</div>
+                  <div style="color: #78350f; font-size: 15px; line-height: 1.7; margin-top: 6px;">${escapeHtml(enquiry.additionalInformation || "Nothing provided")}</div>
                 </div>
               </td>
             </tr>
@@ -481,6 +526,7 @@ async function reviewPhoto(
 
   return {
     ...photo,
+    reportImage: jpeg,
     observation,
     secureUrl: await createPhotoReadUrl(photo.blobName),
   };
@@ -520,6 +566,7 @@ export async function POST(request: Request) {
       { status: 401 },
     );
   }
+  const authenticatedSubject = session.subject;
 
   let enquiry: Enquiry | null;
   try {
@@ -532,30 +579,71 @@ export async function POST(request: Request) {
   if (!enquiry) {
     return Response.json({ error: "The enquiry is invalid." }, { status: 400 });
   }
+  if (
+    enquiry.photos.some(
+      (photo) => !isOwnedProjectPhotoBlob(photo.blobName, authenticatedSubject),
+    )
+  ) {
+    return Response.json(
+      { error: "One or more uploaded photos do not belong to this session." },
+      { status: 403 },
+    );
+  }
 
+  let saveStage = "reviewing project photos";
   try {
-    const completedEnquiry: CompletedEnquiry = {
+    let completedEnquiry: CompletedEnquiry = {
       ...enquiry,
       contact: `${enquiry.contact} <${session.email}>`,
       photos: await reviewPhotos(enquiry.photos),
     };
+    if (enquiry.includeCostEstimate) {
+      saveStage =
+        "checking the project details against the photos and preparing the cost estimate";
+      const costing = await createEvidenceCheckedEstimate({
+        brief: {
+          projectType: enquiry.projectType,
+          budget: enquiry.budget,
+          timeline: enquiry.timeline,
+          propertyAge: enquiry.propertyAge,
+          buildType: enquiry.buildType,
+          location: enquiry.location,
+          requirements: enquiry.requirements,
+        },
+        followUpAnswers: enquiry.followUpAnswers,
+        photoEvidence: completedEnquiry.photos.map((photo) => ({
+          description: photo.description,
+          observation: photo.observation,
+        })),
+      });
+      completedEnquiry = {
+        ...completedEnquiry,
+        assessment: {
+          ...completedEnquiry.assessment,
+          estimate: costing.estimate,
+          evidenceCheck: costing.evidenceCheck,
+        },
+      };
+    }
+    saveStage = "generating the project report";
     const report = await createEnquiryReport({
       ...completedEnquiry,
       photos: completedEnquiry.photos.map((photo) => ({
         description: photo.description,
+        imageBytes: photo.reportImage,
         observation: photo.observation,
         originalName: photo.originalName,
       })),
     });
-    const reportBase64 = Buffer.from(report).toString("base64");
-    const reportFileName = `BuildSimple-${enquiry.projectType.replace(/[^\w-]+/g, "-")}-enquiry.pdf`;
     const ownerEmail = session.email;
     const enquiryId = crypto.randomUUID();
+    saveStage = "uploading the project report";
     const reportBlobName = await uploadProjectReport(
       ownerEmail,
       enquiryId,
       report,
     );
+    saveStage = "saving the project record";
     await saveProjectEnquiry({
       id: enquiryId,
       ownerId: session.subject,
@@ -579,14 +667,17 @@ export async function POST(request: Request) {
 
     return Response.json({
       enquiryId,
-      reportBase64,
-      reportFileName,
       saved: true,
     });
   } catch (error) {
-    console.error("BuildSimple enquiry save failed.", error);
+    console.error("BuildSimple enquiry save failed.", {
+      error,
+      stage: saveStage,
+    });
     return Response.json(
-      { error: "The enquiry service is currently unavailable." },
+      {
+        error: `The project could not be saved while ${saveStage}. Please try again.`,
+      },
       { status: 503 },
     );
   }

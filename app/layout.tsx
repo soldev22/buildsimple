@@ -22,6 +22,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="en"
+      data-scroll-behavior="smooth"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
       <body className="flex min-h-full flex-col bg-slate-50 text-slate-950">
@@ -37,15 +38,15 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
               <ul className="flex items-center gap-4 text-sm font-medium sm:gap-6">
                 <li>
                   <Link
-                    href="/#features"
-                    className="transition-colors hover:text-blue-100"
+                    href="/dashboard"
+                    className="text-blue-50 transition-colors hover:text-white"
                   >
-                    Features
+                    Dashboard
                   </Link>
                 </li>
                 <li>
                   <Link
-                    href="/#project-chat"
+                    href="/plan-project"
                     className="rounded-full bg-white px-4 py-2 text-blue-700 transition-colors hover:bg-blue-50"
                   >
                     Plan a project

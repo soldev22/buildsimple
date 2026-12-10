@@ -3,11 +3,15 @@ import {
   getAzureCredential,
 } from "@/lib/server/azure-credential";
 import { requireDimensionSession } from "@/lib/server/dimension-auth";
+import type { CostEstimate } from "@/lib/cost-estimate";
+import { createEvidenceCheckedEstimate } from "@/lib/server/project-costing";
 
 type ProjectBrief = {
   projectType: string;
   budget: string;
   timeline: string;
+  propertyAge: string;
+  buildType: string;
   location: string;
   requirements: string;
 };
@@ -18,6 +22,7 @@ type ProjectAssessment = {
   risks: string[];
   recommendations: string[];
   questions: string[];
+  estimate: CostEstimate | null;
 };
 
 type FollowUpAnswer = {
@@ -26,15 +31,27 @@ type FollowUpAnswer = {
 };
 
 type AssessmentRequest = {
+  mode: "assessment";
   brief: ProjectBrief;
   round: number;
   followUpAnswers: FollowUpAnswer[];
 };
 
+type EstimateRequest = {
+  mode: "estimate";
+  brief: ProjectBrief;
+  followUpAnswers: FollowUpAnswer[];
+  photoEvidence: { description: string; observation: string }[];
+};
+
+type ProjectRequest = AssessmentRequest | EstimateRequest;
+
 const requiredFields: (keyof ProjectBrief)[] = [
   "projectType",
   "budget",
   "timeline",
+  "propertyAge",
+  "buildType",
   "location",
   "requirements",
 ];
@@ -52,7 +69,7 @@ function parseProjectBrief(value: unknown): ProjectBrief | null {
     if (
       typeof fieldValue !== "string" ||
       !fieldValue.trim() ||
-      fieldValue.length > 2_000
+      fieldValue.length > (field === "requirements" ? 4_000 : 2_000)
     ) {
       return null;
     }
@@ -62,36 +79,21 @@ function parseProjectBrief(value: unknown): ProjectBrief | null {
     projectType: (candidate.projectType as string).trim(),
     budget: (candidate.budget as string).trim(),
     timeline: (candidate.timeline as string).trim(),
+    propertyAge: (candidate.propertyAge as string).trim(),
+    buildType: (candidate.buildType as string).trim(),
     location: (candidate.location as string).trim(),
     requirements: (candidate.requirements as string).trim(),
   };
 }
 
-function parseAssessmentRequest(value: unknown): AssessmentRequest | null {
-  if (!value || typeof value !== "object") {
-    return null;
-  }
-
-  const candidate = value as Record<string, unknown>;
-  const brief = parseProjectBrief(candidate.brief);
-  const round = candidate.round;
-  const rawFollowUpAnswers = candidate.followUpAnswers;
-
-  if (
-    !brief ||
-    typeof round !== "number" ||
-    !Number.isInteger(round) ||
-    round < 1 ||
-    round > 3 ||
-    !Array.isArray(rawFollowUpAnswers) ||
-    rawFollowUpAnswers.length > 12
-  ) {
+function parseFollowUpAnswers(value: unknown): FollowUpAnswer[] | null {
+  if (!Array.isArray(value) || value.length > 12) {
     return null;
   }
 
   const followUpAnswers: FollowUpAnswer[] = [];
 
-  for (const item of rawFollowUpAnswers) {
+  for (const item of value) {
     if (!item || typeof item !== "object") {
       return null;
     }
@@ -104,7 +106,7 @@ function parseAssessmentRequest(value: unknown): AssessmentRequest | null {
       !answer.question.trim() ||
       !answer.answer.trim() ||
       answer.question.length > 1_000 ||
-      answer.answer.length > 2_000
+      answer.answer.length > 4_000
     ) {
       return null;
     }
@@ -115,7 +117,64 @@ function parseAssessmentRequest(value: unknown): AssessmentRequest | null {
     });
   }
 
-  return { brief, round, followUpAnswers };
+  return followUpAnswers;
+}
+
+function parseProjectRequest(value: unknown): ProjectRequest | null {
+  if (!value || typeof value !== "object") {
+    return null;
+  }
+
+  const candidate = value as Record<string, unknown>;
+  const brief = parseProjectBrief(candidate.brief);
+  const followUpAnswers = parseFollowUpAnswers(candidate.followUpAnswers);
+
+  if (!brief || !followUpAnswers) {
+    return null;
+  }
+
+  if (candidate.mode === "estimate") {
+    const rawPhotoEvidence = candidate.photoEvidence ?? [];
+    if (!Array.isArray(rawPhotoEvidence) || rawPhotoEvidence.length > 12) {
+      return null;
+    }
+    const photoEvidence: { description: string; observation: string }[] = [];
+    for (const item of rawPhotoEvidence) {
+      if (!item || typeof item !== "object") {
+        return null;
+      }
+      const photo = item as Record<string, unknown>;
+      if (
+        typeof photo.description !== "string" ||
+        typeof photo.observation !== "string" ||
+        !photo.description.trim() ||
+        !photo.observation.trim() ||
+        photo.description.length > 2_000 ||
+        photo.observation.length > 2_000
+      ) {
+        return null;
+      }
+      photoEvidence.push({
+        description: photo.description.trim(),
+        observation: photo.observation.trim(),
+      });
+    }
+    return { mode: "estimate", brief, followUpAnswers, photoEvidence };
+  }
+
+  const round = candidate.round;
+
+  if (
+    (candidate.mode !== undefined && candidate.mode !== "assessment") ||
+    typeof round !== "number" ||
+    !Number.isInteger(round) ||
+    round < 1 ||
+    round > 3
+  ) {
+    return null;
+  }
+
+  return { mode: "assessment", brief, round, followUpAnswers };
 }
 
 function parseAssessment(
@@ -134,15 +193,16 @@ function parseAssessment(
   const isStringArray = (items: unknown): items is string[] =>
     Array.isArray(items) &&
     items.every((item) => typeof item === "string" && item.trim());
-
   if (
     typeof candidate.summary !== "string" ||
     typeof candidate.feasibility !== "string" ||
     !isNonEmptyStringArray(candidate.risks) ||
     !isNonEmptyStringArray(candidate.recommendations) ||
     !isStringArray(candidate.questions) ||
-    (!isFinalRound && candidate.questions.length > 6) ||
-    (isFinalRound && candidate.questions.length !== 0)
+    (!isFinalRound &&
+      (candidate.questions.length < 1 || candidate.questions.length > 6)) ||
+    (isFinalRound && candidate.questions.length !== 0) ||
+    candidate.estimate !== null
   ) {
     return null;
   }
@@ -153,6 +213,7 @@ function parseAssessment(
     risks: candidate.risks,
     recommendations: candidate.recommendations,
     questions: candidate.questions,
+    estimate: null,
   };
 }
 
@@ -178,21 +239,32 @@ export async function POST(request: Request) {
     );
   }
 
-  let assessmentRequest: AssessmentRequest | null;
+  let projectRequest: ProjectRequest | null;
 
   try {
-    assessmentRequest = parseAssessmentRequest(await request.json());
+    projectRequest = parseProjectRequest(await request.json());
   } catch (error) {
     console.error("Unable to parse the project assessment request.", error);
     return Response.json({ error: "The project brief is invalid." }, { status: 400 });
   }
 
-  if (!assessmentRequest) {
+  if (!projectRequest) {
     return Response.json({ error: "The project brief is invalid." }, { status: 400 });
   }
 
   try {
-    const { brief, round, followUpAnswers } = assessmentRequest;
+    const { brief, followUpAnswers } = projectRequest;
+    if (projectRequest.mode === "estimate") {
+      return Response.json(
+        await createEvidenceCheckedEstimate({
+          brief,
+          followUpAnswers,
+          photoEvidence: projectRequest.photoEvidence,
+        }),
+      );
+    }
+
+    const round = projectRequest.round;
     const isFinalRound = round === 3;
     const accessToken = await getAzureCredential().getToken(AZURE_AI_SCOPE);
 
@@ -214,7 +286,7 @@ export async function POST(request: Request) {
             {
               role: "system",
               content:
-                `You are a careful UK building-project planning assistant. This is assessment round ${round} of 3. Assess and progressively refine the supplied brief using all earlier follow-up answers without presenting estimates as professional advice. Return JSON with exactly these fields: summary (string), feasibility (string), risks (array of 3 concise strings), recommendations (array of 3 concise strings), and questions (${isFinalRound ? "an empty array because this is the final round" : "an array containing only the specific unanswered questions needed to clarify the brief, up to 6 questions; return an empty array when the brief is already sufficiently clear"}). Do not ask for contact details or repeat an earlier question. Mention when local planning, structural, cost, or professional checks may be needed.`,
+                `You are a careful UK home-project planning assistant writing for an ordinary homeowner with no building knowledge. This is assessment round ${round} of 3. Use short, plain English and explain any unavoidable building term. Assess and progressively refine the supplied brief using all earlier answers. Return JSON with exactly these fields: summary (string), feasibility (string), risks (array of 3 concise plain-English strings), recommendations (array of 3 practical plain-English strings), questions (${isFinalRound ? "an empty array because this is the final round" : "an array of 1 to 6 simple questions a homeowner can answer without technical knowledge; never return an empty array before the final round"}), and estimate (null because costs are generated only when explicitly requested during report creation). Do not ask for contact details, repeat an earlier question, or ask the homeowner to make technical design decisions. Clearly say when a council or qualified professional needs to check something.`,
             },
             {
               role: "user",
@@ -254,7 +326,9 @@ export async function POST(request: Request) {
       );
     }
 
-    const assessment = parseAssessment(JSON.parse(content), isFinalRound);
+    const parsedContent = JSON.parse(content);
+
+    const assessment = parseAssessment(parsedContent, isFinalRound);
 
     if (!assessment) {
       console.error("BuildSimple received an invalid assessment shape.");

@@ -69,6 +69,7 @@ export type PhotoDimensionerHandle = {
 
 type PhotoDimensionerProps = {
   embedded?: boolean;
+  initialFiles?: File[];
 };
 
 type StoredPhoto = Omit<LocalPhoto, "url" | "file"> & {
@@ -123,7 +124,7 @@ function formatMillimetres(value: number) {
 const PhotoDimensioner = forwardRef<
   PhotoDimensionerHandle,
   PhotoDimensionerProps
->(function PhotoDimensioner({ embedded = false }, ref) {
+>(function PhotoDimensioner({ embedded = false, initialFiles }, ref) {
   const [photos, setPhotos] = useState<LocalPhoto[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [mode, setMode] = useState<DrawingMode>("calibrate");
@@ -139,6 +140,7 @@ const PhotoDimensioner = forwardRef<
   const [cloudMessage, setCloudMessage] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const photoUrls = useRef<Set<string>>(new Set());
+  const loadedInitialFiles = useRef<File[]>([]);
   const draftLineRef = useRef<DimensionLine | null>(null);
   const modeRef = useRef<DrawingMode>("calibrate");
 
@@ -160,6 +162,50 @@ const PhotoDimensioner = forwardRef<
     },
     [],
   );
+
+  useEffect(() => {
+    if (!embedded || !initialFiles || initialFiles.length === 0) {
+      return;
+    }
+    if (
+      initialFiles.length === loadedInitialFiles.current.length &&
+      initialFiles.every(
+        (file, index) => file === loadedInitialFiles.current[index],
+      )
+    ) {
+      return;
+    }
+    const files = initialFiles;
+    loadedInitialFiles.current = files;
+    let cancelled = false;
+
+    async function loadInitialFiles() {
+      try {
+        const loaded = await Promise.all(files.map(loadPhoto));
+        if (cancelled) {
+          loaded.forEach((photo) => URL.revokeObjectURL(photo.url));
+          return;
+        }
+        loaded.forEach((photo) => photoUrls.current.add(photo.url));
+        setPhotos(loaded);
+        setSelectedId(loaded[0]?.id ?? null);
+        setError("");
+      } catch (loadError) {
+        if (!cancelled) {
+          setError(
+            loadError instanceof Error
+              ? loadError.message
+              : "The project images could not be opened for scaling.",
+          );
+        }
+      }
+    }
+
+    void loadInitialFiles();
+    return () => {
+      cancelled = true;
+    };
+  }, [embedded, initialFiles]);
 
   useEffect(() => {
     async function initializeSession() {
@@ -224,8 +270,7 @@ const PhotoDimensioner = forwardRef<
     setMode(nextMode);
   }
 
-  async function addPhotos(event: ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(event.target.files ?? []);
+  async function addPhotoFiles(files: File[]) {
     const accepted = files.filter((file) => {
       if (!file.type.startsWith("image/")) {
         return false;
@@ -251,9 +296,12 @@ const PhotoDimensioner = forwardRef<
           ? loadError.message
           : "The selected photo could not be opened.",
       );
-    } finally {
-      event.target.value = "";
     }
+  }
+
+  async function addPhotos(event: ChangeEvent<HTMLInputElement>) {
+    await addPhotoFiles(Array.from(event.target.files ?? []));
+    event.target.value = "";
   }
 
   function selectPhoto(id: string) {
@@ -399,9 +447,15 @@ const PhotoDimensioner = forwardRef<
   async function beginSignIn() {
     setAuthMessage("");
     try {
-      await authSignIn("microsoft-entra-id", {
-        redirectTo: "/dimensions",
-      });
+      await authSignIn(
+        "microsoft-entra-id",
+        {
+          redirectTo: "/plan-project",
+        },
+        {
+          prompt: "login",
+        },
+      );
     } catch (signInError) {
       setAuthMessage(
         signInError instanceof Error
@@ -419,7 +473,7 @@ const PhotoDimensioner = forwardRef<
       setAuthMessage("Sign-out could not be completed. Please try again.");
       return;
     }
-    await authSignOut({ redirectTo: "/dimensions" });
+    await authSignOut({ redirectTo: "/plan-project" });
   }
 
   async function uploadCloudPhoto(
@@ -995,11 +1049,12 @@ const PhotoDimensioner = forwardRef<
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h2 className="text-xl font-semibold text-slate-950">
-              Your photo gallery
+              {embedded ? "Choose an image to scale" : "Your photo gallery"}
             </h2>
             <p className="mt-1 text-sm leading-6 text-slate-600">
-              Photos remain in your browser until you confirm and save the
-              project.
+              {embedded
+                ? "Select one of your project images, then draw a reference line over an item with a known real-world size."
+                : "Photos remain in your browser until you confirm and save the project."}
             </p>
           </div>
           <label className="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-full bg-blue-700 px-5 text-sm font-semibold text-white transition hover:bg-blue-800">

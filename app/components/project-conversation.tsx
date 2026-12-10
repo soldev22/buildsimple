@@ -1,11 +1,15 @@
 "use client";
 
 import Image from "next/image";
+import Link from "next/link";
 import { signIn as authSignIn, signOut as authSignOut } from "next-auth/react";
+import type { CostEstimate } from "@/lib/cost-estimate";
 import {
   ChangeEvent,
+  DragEvent,
   FormEvent,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -18,26 +22,58 @@ type ProjectStep = {
     | "projectType"
     | "budget"
     | "timeline"
+    | "propertyAge"
+    | "buildType"
     | "location"
     | "requirements"
-    | "contact";
+    | "contact"
+    | "addressLine"
+    | "townOrCity"
+    | "postcode";
   label: string;
   question: string;
   placeholder?: string;
   options?: string[];
   multiline?: boolean;
+  maxLength?: number;
 };
 
 const projectSteps: ProjectStep[] = [
   {
+    key: "contact",
+    label: "Applicant",
+    question: "What name should appear on the project report?",
+    placeholder: "Your name",
+  },
+  {
+    key: "addressLine",
+    label: "Applicant address",
+    question: "What is the first line of your address?",
+    placeholder: "House number and street",
+  },
+  {
+    key: "townOrCity",
+    label: "Applicant address",
+    question: "What is your town or city?",
+    placeholder: "Town or city",
+  },
+  {
+    key: "postcode",
+    label: "Applicant address",
+    question: "What is your postcode?",
+    placeholder: "Postcode",
+  },
+  {
     key: "projectType",
     label: "Project type",
-    question: "",
+    question: "What type of project are you planning?",
     options: [
       "New home",
       "Extension",
+      "Garage conversion",
       "Renovation",
       "Commercial space",
+      "Miscellaneous work",
       "Something else",
     ],
   },
@@ -66,6 +102,35 @@ const projectSteps: ProjectStep[] = [
     ],
   },
   {
+    key: "propertyAge",
+    label: "Property age",
+    question: "Approximately when was the property built?",
+    options: [
+      "Before 1900",
+      "1900–1918",
+      "1919–1944",
+      "1945–1964",
+      "1965–1980",
+      "1981–2000",
+      "After 2000",
+      "Not sure",
+    ],
+  },
+  {
+    key: "buildType",
+    label: "Construction",
+    question: "What is the home mainly built from?",
+    options: [
+      "Stone",
+      "Solid brick",
+      "Cavity brick or block",
+      "Timber frame",
+      "Concrete or factory-made panels",
+      "Mixed or other",
+      "Not sure",
+    ],
+  },
+  {
     key: "location",
     label: "Location",
     question: "Where will the project be located?",
@@ -78,12 +143,7 @@ const projectSteps: ProjectStep[] = [
       "Tell us a little more about your plans, priorities, and must-haves.",
     placeholder: "Describe the space, style, or result you have in mind...",
     multiline: true,
-  },
-  {
-    key: "contact",
-    label: "Your name",
-    question: "Finally, what name should we use for this project?",
-    placeholder: "Your name",
+    maxLength: 4_000,
   },
 ];
 
@@ -97,6 +157,7 @@ type ProjectAssessment = {
   risks: string[];
   recommendations: string[];
   questions: string[];
+  estimate: CostEstimate | null;
 };
 
 type FollowUpAnswer = {
@@ -142,6 +203,7 @@ export default function ProjectConversation() {
   const [assessment, setAssessment] = useState<ProjectAssessment | null>(null);
   const [assessmentError, setAssessmentError] = useState("");
   const [isAssessing, setIsAssessing] = useState(false);
+  const [reviewElapsedSeconds, setReviewElapsedSeconds] = useState(0);
   const [assessmentRound, setAssessmentRound] = useState(0);
   const [followUpAnswers, setFollowUpAnswers] = useState<FollowUpAnswer[]>([]);
   const [currentFollowUpAnswers, setCurrentFollowUpAnswers] = useState<
@@ -149,21 +211,25 @@ export default function ProjectConversation() {
   >({});
   const [additionalInformation, setAdditionalInformation] = useState("");
   const [isConfirmed, setIsConfirmed] = useState(false);
+  const [includeCostEstimate, setIncludeCostEstimate] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [sendError, setSendError] = useState("");
   const [isSent, setIsSent] = useState(false);
   const [photos, setPhotos] = useState<ProjectPhoto[]>([]);
   const [photoError, setPhotoError] = useState("");
-  const [measurementStepComplete, setMeasurementStepComplete] = useState(false);
+  const [imageDecision, setImageDecision] = useState<
+    "pending" | "none" | "included"
+  >("pending");
+  const [isDraggingPhotos, setIsDraggingPhotos] = useState(false);
   const [measurementSaveError, setMeasurementSaveError] = useState("");
-  const [reportDownload, setReportDownload] = useState<{
-    url: string;
-    fileName: string;
-  } | null>(null);
   const dimensionerRef = useRef<PhotoDimensionerHandle>(null);
 
   const isComplete = currentStep === projectSteps.length;
   const activeStep = projectSteps[currentStep];
+  const measurementFiles = useMemo(
+    () => photos.map((photo) => photo.file),
+    [photos],
+  );
 
   useEffect(() => {
     async function loadSession() {
@@ -191,12 +257,28 @@ export default function ProjectConversation() {
     void loadSession();
   }, []);
 
-  async function beginSignIn() {
+  useEffect(() => {
+    if (!isAssessing) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setReviewElapsedSeconds((seconds) => seconds + 1);
+    }, 1_000);
+    return () => window.clearInterval(timer);
+  }, [isAssessing]);
+
+  async function beginAuthentication() {
     setAuthError("");
     try {
-      await authSignIn("microsoft-entra-id", {
-        redirectTo: "/#project-chat",
-      });
+      await authSignIn(
+        "microsoft-entra-id",
+        {
+          redirectTo: "/plan-project",
+        },
+        {
+          prompt: "login",
+        },
+      );
     } catch (error) {
       setAuthError(
         error instanceof Error
@@ -207,7 +289,7 @@ export default function ProjectConversation() {
   }
 
   async function signOut() {
-    await authSignOut({ redirectTo: "/#project-chat" });
+    await authSignOut({ redirectTo: "/plan-project" });
   }
 
   function submitAnswer(answer: string) {
@@ -221,17 +303,39 @@ export default function ProjectConversation() {
       ...currentAnswers,
       [activeStep.key]: trimmedAnswer,
     }));
-    setCurrentAnswer("");
-    setCurrentStep((step) => step + 1);
+    const nextStep = currentStep + 1;
+    setCurrentAnswer(
+      nextStep < projectSteps.length
+        ? (answers[projectSteps[nextStep].key] ?? "")
+        : "",
+    );
+    setCurrentStep(nextStep);
 
-    if (activeStep.key === "contact") {
-      void requestAssessment();
-    }
   }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     submitAnswer(currentAnswer);
+  }
+
+  function goBack() {
+    if (currentStep === 0) {
+      return;
+    }
+    const previousIndex = isComplete
+      ? projectSteps.length - 1
+      : currentStep - 1;
+    const previousStep = projectSteps[previousIndex];
+    setCurrentAnswer(answers[previousStep.key] ?? "");
+    setCurrentStep(previousIndex);
+    if (isComplete) {
+      setAssessment(null);
+      setAssessmentError("");
+      setAssessmentRound(0);
+      setFollowUpAnswers([]);
+      setCurrentFollowUpAnswers({});
+      setImageDecision("pending");
+    }
   }
 
   function restartConversation() {
@@ -244,22 +348,21 @@ export default function ProjectConversation() {
     setCurrentFollowUpAnswers({});
     setAdditionalInformation("");
     setIsConfirmed(false);
+    setIncludeCostEstimate(false);
     setSendError("");
     setIsSent(false);
     photos.forEach((photo) => URL.revokeObjectURL(photo.previewUrl));
-    if (reportDownload) {
-      URL.revokeObjectURL(reportDownload.url);
-    }
     setPhotos([]);
     setPhotoError("");
-    setMeasurementStepComplete(false);
+    setImageDecision("pending");
+    setIsDraggingPhotos(false);
     setMeasurementSaveError("");
-    setReportDownload(null);
     setCurrentStep(0);
   }
 
   async function requestAssessment(newAnswers: FollowUpAnswer[] = []) {
     setAssessmentError("");
+    setReviewElapsedSeconds(0);
     setIsAssessing(true);
     const nextRound = assessmentRound + 1;
     const combinedFollowUpAnswers = [...followUpAnswers, ...newAnswers];
@@ -273,6 +376,8 @@ export default function ProjectConversation() {
             projectType: answers.projectType,
             budget: answers.budget,
             timeline: answers.timeline,
+            propertyAge: answers.propertyAge,
+            buildType: answers.buildType,
             location: answers.location,
             requirements: answers.requirements,
           },
@@ -324,8 +429,7 @@ export default function ProjectConversation() {
     void requestAssessment(newAnswers);
   }
 
-  function addPhotos(event: ChangeEvent<HTMLInputElement>) {
-    const selected = Array.from(event.target.files ?? []);
+  function addPhotoFiles(selected: File[]) {
     const accepted: ProjectPhoto[] = [];
     const rejected: string[] = [];
 
@@ -348,17 +452,219 @@ export default function ProjectConversation() {
 
     setPhotos((current) => [...current, ...accepted]);
     setPhotoError(rejected.join(" "));
+    if (accepted.length > 0) {
+      setImageDecision("pending");
+    }
+  }
+
+  function addPhotos(event: ChangeEvent<HTMLInputElement>) {
+    addPhotoFiles(Array.from(event.target.files ?? []));
     event.target.value = "";
   }
 
+  function dropPhotos(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    setIsDraggingPhotos(false);
+    addPhotoFiles(Array.from(event.dataTransfer.files));
+  }
+
   function removePhoto(id: string) {
-    setPhotos((current) => {
-      const photo = current.find((item) => item.id === id);
-      if (photo) {
-        URL.revokeObjectURL(photo.previewUrl);
-      }
-      return current.filter((item) => item.id !== id);
-    });
+    const photo = photos.find((item) => item.id === id);
+    if (photo) {
+      URL.revokeObjectURL(photo.previewUrl);
+    }
+    const remaining = photos.filter((item) => item.id !== id);
+    setPhotos(remaining);
+    if (remaining.length === 0) {
+      setImageDecision("pending");
+    }
+  }
+
+  function chooseNoProjectImages() {
+    photos.forEach((photo) => URL.revokeObjectURL(photo.previewUrl));
+    setPhotos([]);
+    setPhotoError("");
+    setImageDecision("none");
+  }
+
+  function includeProjectImages() {
+    if (photos.length === 0) {
+      setPhotoError("Add at least one image or choose No project images.");
+      return;
+    }
+    if (photos.some((photo) => !photo.description.trim())) {
+      setPhotoError("Add a short description for every project image.");
+      return;
+    }
+    setPhotoError("");
+    setImageDecision("included");
+  }
+
+  function projectImagePanel() {
+    return (
+      <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
+        <div>
+          <p className="text-xs font-bold uppercase tracking-[0.16em] text-blue-700">
+            Required decision
+          </p>
+          <h4 className="mt-2 text-xl font-bold text-slate-950">
+            Add project images
+          </h4>
+          <p className="mt-2 text-sm leading-6 text-slate-600">
+            Add useful pictures of the property, room, site, or issue. If you
+            do not have any images, mark the project as having none before
+            continuing to the final assessment.
+          </p>
+        </div>
+
+        <div
+          onDragEnter={(event) => {
+            event.preventDefault();
+            setIsDraggingPhotos(true);
+          }}
+          onDragOver={(event) => {
+            event.preventDefault();
+            event.dataTransfer.dropEffect = "copy";
+            setIsDraggingPhotos(true);
+          }}
+          onDragLeave={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node)) {
+              setIsDraggingPhotos(false);
+            }
+          }}
+          onDrop={dropPhotos}
+          className={`mt-5 rounded-2xl border-2 border-dashed p-6 text-center transition sm:p-8 ${
+            isDraggingPhotos
+              ? "border-blue-600 bg-blue-50"
+              : "border-slate-300 bg-slate-50"
+          }`}
+        >
+          <span className="mx-auto flex size-11 items-center justify-center rounded-full bg-blue-100 text-xl text-blue-700">
+            +
+          </span>
+          <p className="mt-3 font-semibold text-slate-900">
+            Drag and drop images here
+          </p>
+          <p className="mt-1 text-sm text-slate-500">
+            JPEG, PNG, WebP, HEIC, or HEIF, up to 5 MB each
+          </p>
+          <label className="mt-4 inline-flex min-h-11 cursor-pointer items-center justify-center rounded-xl bg-blue-700 px-5 text-sm font-semibold text-white transition hover:bg-blue-800">
+            Choose images
+            <input
+              type="file"
+              accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
+              multiple
+              onChange={addPhotos}
+              className="sr-only"
+            />
+          </label>
+        </div>
+
+        {photos.length > 0 ? (
+          <div className="mt-5 space-y-4">
+            {photos.map((photo, index) => (
+              <div
+                key={photo.id}
+                className="rounded-2xl border border-slate-200 bg-slate-50 p-3 sm:p-4"
+              >
+                <div className="flex gap-3">
+                  <Image
+                    src={photo.previewUrl}
+                    alt=""
+                    width={96}
+                    height={96}
+                    unoptimized
+                    className="size-20 shrink-0 rounded-xl object-cover sm:size-24"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold text-slate-900">
+                      Image {index + 1}: {photo.file.name}
+                    </p>
+                    <p className="mt-1 text-xs text-slate-500">
+                      {(photo.file.size / 1024 / 1024).toFixed(1)} MB
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => removePhoto(photo.id)}
+                      className="mt-2 text-xs font-semibold text-red-700 hover:text-red-800"
+                    >
+                      Remove image
+                    </button>
+                  </div>
+                </div>
+                <label className="mt-3 block text-sm font-medium text-slate-800">
+                  What does this image show?
+                  <textarea
+                    value={photo.description}
+                    onChange={(event) =>
+                      setPhotos((current) =>
+                        current.map((item) =>
+                          item.id === photo.id
+                            ? { ...item, description: event.target.value }
+                            : item,
+                        ),
+                      )
+                    }
+                    rows={3}
+                    maxLength={2_000}
+                    required
+                    placeholder="Describe the area, condition, or detail that should be reviewed."
+                    className="mt-2 w-full resize-y rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-normal leading-6 text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                  />
+                </label>
+              </div>
+            ))}
+          </div>
+        ) : null}
+
+        {photos.length > 0 ? (
+          <div className="mt-6 border-t border-slate-200 pt-6">
+            <p className="text-xs font-bold uppercase tracking-[0.16em] text-blue-700">
+              Optional image measurement
+            </p>
+            <h5 className="mt-2 text-lg font-bold text-slate-950">
+              Measure something shown in an image
+            </h5>
+            <p className="mt-2 text-sm leading-6 text-slate-600">
+              Choose one of the uploaded images, mark a known reference, and
+              add approximate measurements if they will help explain the
+              project.
+            </p>
+            <div className="mt-4">
+              <PhotoDimensioner
+                ref={dimensionerRef}
+                embedded
+                initialFiles={measurementFiles}
+              />
+            </div>
+          </div>
+        ) : null}
+
+        {photoError ? (
+          <p className="mt-4 text-sm font-medium text-red-700" role="alert">
+            {photoError}
+          </p>
+        ) : null}
+
+        <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:justify-between">
+          <button
+            type="button"
+            onClick={chooseNoProjectImages}
+            className="min-h-11 rounded-xl border border-slate-300 px-5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
+          >
+            No project images
+          </button>
+          <button
+            type="button"
+            onClick={includeProjectImages}
+            disabled={photos.length === 0}
+            className="min-h-11 rounded-xl bg-blue-700 px-6 text-sm font-semibold text-white transition hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-slate-300"
+          >
+            Include images and continue
+          </button>
+        </div>
+      </section>
+    );
   }
 
   async function uploadPhoto(photo: ProjectPhoto): Promise<UploadedPhoto> {
@@ -404,7 +710,12 @@ export default function ProjectConversation() {
   async function sendEnquiry(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
-    if (!assessment || assessment.questions.length > 0 || !isConfirmed) {
+    if (
+      !assessment ||
+      assessment.questions.length > 0 ||
+      imageDecision === "pending" ||
+      !isConfirmed
+    ) {
       return;
     }
     if (photos.some((photo) => !photo.description.trim())) {
@@ -432,12 +743,19 @@ export default function ProjectConversation() {
           projectType: answers.projectType,
           budget: answers.budget,
           timeline: answers.timeline,
+          propertyAge: answers.propertyAge,
+          buildType: answers.buildType,
           location: answers.location,
           requirements: answers.requirements,
           contact: answers.contact,
+          addressLine: answers.addressLine,
+          townOrCity: answers.townOrCity,
+          postcode: answers.postcode,
           additionalInformation,
           followUpAnswers,
           assessment,
+          includeCostEstimate,
+          imageDecision,
           photos: uploadedPhotos,
           confirmed: true,
         }),
@@ -445,31 +763,13 @@ export default function ProjectConversation() {
       const result = (await response.json()) as {
         saved?: boolean;
         enquiryId?: string;
-        reportBase64?: string;
-        reportFileName?: string;
         error?: string;
       };
 
-      if (
-        !response.ok ||
-        !result.saved ||
-        !result.enquiryId ||
-        !result.reportBase64 ||
-        !result.reportFileName
-      ) {
+      if (!response.ok || !result.saved || !result.enquiryId) {
         throw new Error(result.error ?? "The enquiry could not be sent.");
       }
 
-      const reportBytes = Uint8Array.from(atob(result.reportBase64), (value) =>
-        value.charCodeAt(0),
-      );
-      const reportUrl = URL.createObjectURL(
-        new Blob([reportBytes], { type: "application/pdf" }),
-      );
-      setReportDownload({
-        url: reportUrl,
-        fileName: result.reportFileName,
-      });
       try {
         await dimensionerRef.current?.saveToProject(result.enquiryId);
       } catch (error) {
@@ -510,13 +810,27 @@ export default function ProjectConversation() {
           Microsoft Entra verifies your email with a one-time code so your
           project, photos, and measurements stay connected to your account.
         </p>
-        <button
-          type="button"
-          onClick={() => void beginSignIn()}
-          className="mt-6 min-h-12 rounded-full bg-blue-700 px-6 font-semibold text-white transition hover:bg-blue-800"
-        >
-          Sign in securely
-        </button>
+        <div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row">
+          <button
+            type="button"
+            onClick={() => void beginAuthentication()}
+            className="min-h-12 rounded-full bg-blue-700 px-6 font-semibold text-white transition hover:bg-blue-800"
+          >
+            Sign in
+          </button>
+          <button
+            type="button"
+            onClick={() => void beginAuthentication()}
+            className="min-h-12 rounded-full border border-blue-200 bg-white px-6 font-semibold text-blue-700 transition hover:bg-blue-50"
+          >
+            Create account
+          </button>
+        </div>
+        <p className="mx-auto mt-3 max-w-lg text-sm leading-6 text-slate-500">
+          New here? Select Create account, enter your email, then choose
+          Microsoft&apos;s create-account option. Existing Microsoft sessions
+          will not sign you in automatically.
+        </p>
         {authError ? (
           <p className="mt-4 text-sm font-medium text-red-700" role="alert">
             {authError}
@@ -527,90 +841,117 @@ export default function ProjectConversation() {
   }
 
   return (
-    <div className="overflow-hidden rounded-3xl border border-blue-100 bg-white shadow-xl shadow-blue-950/10">
-      <div className="flex items-center justify-between bg-blue-700 px-5 py-4 text-white sm:px-7">
-        <div className="flex items-center gap-2">
-          <p className="font-semibold">Tell us about your project...</p>
-          <div className="group relative">
-            <button
-              type="button"
-              aria-label="How to describe your project"
-              aria-describedby="project-description-tip"
-              className="flex size-7 items-center justify-center rounded-full border border-blue-200 text-sm font-bold text-white transition hover:bg-blue-600 focus:outline-none focus:ring-2 focus:ring-white"
+    <>
+      {isSending ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 px-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="report-generation-title"
+        >
+          <div className="w-full max-w-md rounded-3xl bg-white p-7 text-center shadow-2xl">
+            <span
+              aria-hidden="true"
+              className="mx-auto block size-12 animate-spin rounded-full border-4 border-blue-100 border-t-blue-700"
+            />
+            <h2
+              id="report-generation-title"
+              className="mt-5 text-xl font-bold text-slate-950"
             >
-              i
-            </button>
-            <div
-              id="project-description-tip"
-              role="tooltip"
-              className="invisible absolute left-0 top-full z-20 mt-3 w-72 rounded-2xl bg-white p-4 text-sm font-normal leading-6 text-slate-700 opacity-0 shadow-xl ring-1 ring-slate-200 transition-opacity group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100"
-            >
-              For the clearest response, tell us who the project is for, what
-              you want to achieve, where it is, when you would like it
-              completed, and how you expect the finished space to work for
-              you.
+              Preparing your project report
+            </h2>
+            <p className="mt-3 text-sm leading-6 text-slate-600">
+              BuildSimple is reviewing the information, checking any images,
+              preparing the requested estimate, and creating the PDF. This can
+              take a few minutes. Please keep this page open.
+            </p>
+          </div>
+        </div>
+      ) : null}
+      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-lg shadow-slate-950/5">
+      <div className="flex flex-col gap-4 border-b border-slate-200 bg-white px-5 py-5 sm:flex-row sm:items-center sm:justify-between sm:px-7">
+        <div>
+          <p className="text-xs font-bold uppercase tracking-[0.16em] text-blue-700">
+            {isComplete ? "Project assessment" : "New project"}
+          </p>
+          <div className="mt-1 flex items-center gap-2">
+            <p className="font-semibold text-slate-950">
+              {isComplete
+                ? "Review and complete your project"
+                : `Step ${currentStep + 1} of ${projectSteps.length}`}
+            </p>
+            <div className="group relative">
+              <button
+                type="button"
+                aria-label="How to describe your project"
+                aria-describedby="project-description-tip"
+                className="flex size-6 items-center justify-center rounded-full border border-slate-300 text-xs font-bold text-slate-600 transition hover:border-blue-500 hover:text-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-200"
+              >
+                i
+              </button>
+              <div
+                id="project-description-tip"
+                role="tooltip"
+                className="invisible absolute left-0 top-full z-20 mt-3 w-72 rounded-xl bg-slate-950 p-4 text-sm font-normal leading-6 text-white opacity-0 shadow-xl transition-opacity group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100"
+              >
+                Add clear information about your goals, location, timing, and
+                how you want the finished space to work.
+              </div>
             </div>
           </div>
         </div>
-        <div className="text-right text-sm">
-          <p className="text-blue-100">{session.email}</p>
+        <div className="text-sm sm:text-right">
+          <p className="font-medium text-slate-700">{session.email}</p>
           <button
             type="button"
             onClick={() => void signOut()}
-            className="font-semibold text-white hover:text-blue-100"
+            className="mt-1 font-semibold text-blue-700 hover:text-blue-900"
           >
             Sign out
           </button>
         </div>
       </div>
 
+      {!isComplete ? (
+        <div className="h-1 bg-slate-100">
+          <div
+            className="h-full bg-blue-600 transition-[width] duration-300"
+            style={{
+              width: `${((currentStep + 1) / projectSteps.length) * 100}%`,
+            }}
+          />
+        </div>
+      ) : null}
+
       <div
-        className="min-h-[70vh] max-h-[70vh] overflow-y-auto bg-slate-50 p-5 sm:min-h-[46rem] sm:max-h-[46rem] sm:p-7"
+        className="bg-white px-5 py-7 sm:px-8 sm:py-10"
         aria-live="polite"
       >
-        <div className="space-y-5">
-          {projectSteps.slice(0, currentStep).map((step) => (
-            <div key={step.key} className="space-y-3">
-              {step.question ? (
-                <div className="flex justify-start">
-                  <p className="max-w-[85%] rounded-2xl rounded-tl-sm bg-white px-4 py-3 leading-6 text-slate-700 shadow-sm">
-                    {step.question}
-                  </p>
-                </div>
-              ) : null}
-              <div className="flex justify-end">
-                <p className="max-w-[85%] rounded-2xl rounded-tr-sm bg-blue-600 px-4 py-3 leading-6 text-white">
-                  {answers[step.key]}
-                </p>
-              </div>
-            </div>
-          ))}
-
+        <div className="mx-auto max-w-3xl space-y-6">
           {!isComplete && activeStep ? (
-            <div className="space-y-4">
-              {activeStep.question ? (
-                <div className="flex justify-start">
-                  <p className="max-w-[85%] rounded-2xl rounded-tl-sm bg-white px-4 py-3 leading-6 text-slate-700 shadow-sm">
-                    {activeStep.question}
-                  </p>
-                </div>
-              ) : null}
+            <div>
+              <p className="text-sm font-semibold text-blue-700">
+                {activeStep.label}
+              </p>
+              <h1 className="mt-2 text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl">
+                {activeStep.question}
+              </h1>
 
               {activeStep.options ? (
-                <div className="flex flex-wrap gap-2">
+                <div className="mt-6 grid gap-3 sm:grid-cols-2">
                   {activeStep.options.map((option) => (
                     <button
                       key={option}
                       type="button"
                       onClick={() => submitAnswer(option)}
-                      className="rounded-full border border-blue-200 bg-white px-4 py-2 text-sm font-medium text-blue-700 transition hover:border-blue-600 hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+                      className="min-h-14 rounded-xl border border-slate-300 bg-white px-4 py-3 text-left font-semibold text-slate-800 transition hover:border-blue-500 hover:bg-blue-50 hover:text-blue-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
                     >
                       {option}
                     </button>
                   ))}
                 </div>
               ) : (
-                <form onSubmit={handleSubmit}>
+                <form onSubmit={handleSubmit} className="mt-6">
                   <label htmlFor={`answer-${activeStep.key}`} className="sr-only">
                     {activeStep.question}
                   </label>
@@ -631,9 +972,10 @@ export default function ProjectConversation() {
                       }}
                       placeholder={activeStep.placeholder}
                       rows={4}
+                      maxLength={activeStep.maxLength ?? 2_000}
                       required
                       autoFocus
-                      className="w-full resize-none rounded-2xl border border-slate-200 bg-white px-4 py-3 text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                      className="w-full resize-none rounded-xl border border-slate-300 bg-white px-4 py-3 text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-4 focus:ring-blue-100"
                     />
                   ) : (
                     <input
@@ -641,40 +983,104 @@ export default function ProjectConversation() {
                       value={currentAnswer}
                       onChange={(event) => setCurrentAnswer(event.target.value)}
                       placeholder={activeStep.placeholder}
+                      maxLength={activeStep.maxLength ?? 2_000}
                       required
                       autoFocus
-                      className="w-full rounded-full border border-slate-200 bg-white px-4 py-3 text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-4 focus:ring-blue-100"
                     />
                   )}
-                  <p className="mt-2 px-2 text-xs text-slate-500">
-                    Press Enter to continue
-                    {activeStep.multiline ? "; use Shift+Enter for a new line" : ""}.
-                  </p>
+                  {activeStep.multiline ? (
+                    <p className="mt-2 text-right text-xs text-slate-500">
+                      {currentAnswer.length.toLocaleString()} /{" "}
+                      {(activeStep.maxLength ?? 2_000).toLocaleString()} characters
+                    </p>
+                  ) : null}
+                  <div className="mt-5 flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    {currentStep > 0 ? (
+                      <button
+                        type="button"
+                        onClick={goBack}
+                        className="min-h-11 rounded-xl border border-slate-300 px-5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
+                      >
+                        Back
+                      </button>
+                    ) : (
+                      <span />
+                    )}
+                    <button
+                      type="submit"
+                      disabled={!currentAnswer.trim()}
+                      className="min-h-11 rounded-xl bg-blue-700 px-6 text-sm font-semibold text-white transition hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-slate-300"
+                    >
+                      Continue
+                    </button>
+                  </div>
                 </form>
               )}
+              {activeStep.options && currentStep > 0 ? (
+                <button
+                  type="button"
+                  onClick={goBack}
+                  className="mt-5 min-h-11 rounded-xl border border-slate-300 px-5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
+                >
+                  Back
+                </button>
+              ) : null}
             </div>
           ) : (
             <div className="space-y-5">
-              <div className="flex justify-start">
-                <p className="max-w-[85%] rounded-2xl rounded-tl-sm bg-white px-4 py-3 leading-6 text-slate-700 shadow-sm">
-                  Thanks! BuildSimple is now reviewing the information you
-                  provided.
-                </p>
-              </div>
+              {!isSent ? (
+                <button
+                  type="button"
+                  onClick={goBack}
+                  disabled={isAssessing || isSending}
+                  className="rounded-full border border-slate-300 bg-white px-5 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-wait disabled:opacity-50"
+                >
+                  Back to project questions
+                </button>
+              ) : null}
               {!assessment ? (
                 <div className="rounded-2xl border border-blue-200 bg-blue-50 p-5">
                   <h3 className="font-semibold text-blue-950">
-                    BuildSimple is reviewing your project
+                    {isAssessing
+                      ? "BuildSimple is reviewing your project"
+                      : "Your project details are ready"}
                   </h3>
                   <p className="mt-2 text-sm leading-6 text-blue-900">
-                    We’re preparing an assessment with risks, recommendations,
-                    and any further questions needed to clarify the brief. Your
-                    contact details are not sent to the AI.
+                    {isAssessing
+                      ? "We are preparing clear guidance and checking whether any simple follow-up questions are needed."
+                      : "Check your answers, then request the assessment when you are ready. Your name and address are not sent to the AI."}
                   </p>
                   {isAssessing ? (
-                    <p className="mt-4 text-sm font-semibold text-blue-700">
-                      Reviewing your project...
-                    </p>
+                    <div
+                      className="mt-5 flex items-center gap-3 rounded-xl bg-white px-4 py-3 text-blue-900"
+                      role="status"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="size-5 shrink-0 animate-spin rounded-full border-2 border-blue-200 border-t-blue-700"
+                      />
+                      <div>
+                        <p className="text-sm font-semibold">
+                          Reviewing your project and looking for additional
+                          information to help the assessment...
+                        </p>
+                        <p className="mt-1 text-xs text-blue-700">
+                          Elapsed time:{" "}
+                          {Math.floor(reviewElapsedSeconds / 60)}:
+                          {String(reviewElapsedSeconds % 60).padStart(2, "0")}
+                        </p>
+                      </div>
+                    </div>
+                  ) : null}
+                  {!isAssessing && !assessmentError ? (
+                    <button
+                      type="button"
+                      onClick={() => void requestAssessment()}
+                      className="mt-5 inline-flex min-h-11 items-center justify-center rounded-full bg-blue-700 px-5 text-sm font-semibold text-white transition hover:bg-blue-800"
+                    >
+                      Request project assessment
+                    </button>
                   ) : null}
                   {assessmentError ? (
                     <div className="mt-4">
@@ -696,42 +1102,6 @@ export default function ProjectConversation() {
                 </div>
               ) : (
                 <div className="space-y-5 rounded-2xl border border-blue-200 bg-white p-5 shadow-sm">
-                  {assessment.questions.length === 0 ? (
-                    <>
-                      <div>
-                        <p className="text-xs font-bold uppercase tracking-wide text-blue-600">
-                          BuildSimple assessment
-                        </p>
-                        <h3 className="mt-2 text-lg font-semibold text-slate-950">
-                          {assessment.summary}
-                        </h3>
-                        <p className="mt-2 leading-7 text-slate-700">
-                          {assessment.feasibility}
-                        </p>
-                      </div>
-                      {[
-                        { title: "Risks to consider", items: assessment.risks },
-                        {
-                          title: "Recommended next steps",
-                          items: assessment.recommendations,
-                        },
-                      ].map((section) => (
-                        <div key={section.title}>
-                          <h4 className="font-semibold text-slate-950">
-                            {section.title}
-                          </h4>
-                          <ul className="mt-2 space-y-2 text-sm leading-6 text-slate-700">
-                            {section.items.map((item) => (
-                              <li key={item} className="flex gap-2">
-                                <span className="font-bold text-blue-600">•</span>
-                                <span>{item}</span>
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
-                      ))}
-                    </>
-                  ) : null}
                   {assessment.questions.length > 0 ? (
                     <form
                       onSubmit={submitFollowUpAnswers}
@@ -762,6 +1132,7 @@ export default function ProjectConversation() {
                                 }))
                               }
                               rows={3}
+                              maxLength={4_000}
                               required
                               className="mt-2 w-full resize-y rounded-xl border border-blue-200 bg-white px-4 py-3 font-normal text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
                               placeholder="Add your answer"
@@ -787,11 +1158,35 @@ export default function ProjectConversation() {
                         </p>
                       ) : null}
                     </form>
+                  ) : imageDecision === "pending" ? (
+                    projectImagePanel()
                   ) : (
                     <>
+                      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-4 sm:flex-row sm:items-center sm:justify-between">
+                        <div>
+                          <p className="text-sm font-semibold text-slate-900">
+                            {imageDecision === "none"
+                              ? "No project images"
+                              : `${photos.length} project ${
+                                  photos.length === 1 ? "image" : "images"
+                                } included`}
+                          </p>
+                          <p className="mt-1 text-xs text-slate-500">
+                            This choice will be reflected in the saved project
+                            and report.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setImageDecision("pending")}
+                          className="text-left text-sm font-semibold text-blue-700 hover:text-blue-900 sm:text-right"
+                        >
+                          Change images
+                        </button>
+                      </div>
                       <div className="rounded-2xl bg-emerald-50 p-4 text-sm leading-6 text-emerald-900">
-                        Final assessment complete. It includes all of the
-                        information gathered during the review.
+                        Your assessment is ready and will appear in the saved
+                        report.
                       </div>
                       {isSent ? (
                         <div
@@ -805,8 +1200,9 @@ export default function ProjectConversation() {
                             Project saved successfully
                           </h4>
                           <p className="mt-1 text-sm leading-6 text-emerald-900">
-                            Your confirmed project has been saved securely and
-                            is ready to download with its photo measurements.
+                            Review the report in your dashboard before taking
+                            the project forward. You can check the details,
+                            review any costs, and make changes there.
                           </p>
                           {measurementSaveError ? (
                             <p
@@ -816,47 +1212,16 @@ export default function ProjectConversation() {
                               {measurementSaveError}
                             </p>
                           ) : null}
-                          {reportDownload ? (
-                            <div className="mt-5 flex justify-center">
-                              <a
-                                href={reportDownload.url}
-                                download={reportDownload.fileName}
-                                className="inline-flex min-h-11 items-center justify-center rounded-full bg-emerald-700 px-5 text-sm font-semibold text-white transition hover:bg-emerald-800"
-                              >
-                                Download project report
-                              </a>
-                            </div>
-                          ) : null}
+                          <div className="mt-5 flex flex-wrap justify-center gap-3">
+                            <Link
+                              href="/dashboard"
+                              className="inline-flex min-h-11 items-center justify-center rounded-full bg-emerald-700 px-5 text-sm font-semibold text-white transition hover:bg-emerald-800"
+                            >
+                              Review report in dashboard
+                            </Link>
+                          </div>
                         </div>
                       ) : (
-                        <>
-                        <div
-                          className={
-                            measurementStepComplete ? "hidden" : "space-y-5"
-                          }
-                        >
-                          <div className="rounded-2xl border border-blue-200 bg-blue-50 p-5">
-                            <p className="text-xs font-bold uppercase tracking-wide text-blue-700">
-                              Optional project step
-                            </p>
-                            <h4 className="mt-2 text-xl font-semibold text-blue-950">
-                              Add and measure project photos
-                            </h4>
-                            <p className="mt-2 text-sm leading-6 text-blue-900">
-                              Add photos, mark a known reference, and draw
-                              approximate measurements before final confirmation.
-                            </p>
-                          </div>
-                          <PhotoDimensioner ref={dimensionerRef} embedded />
-                          <button
-                            type="button"
-                            onClick={() => setMeasurementStepComplete(true)}
-                            className="inline-flex min-h-12 w-full items-center justify-center rounded-full bg-blue-700 px-6 font-semibold text-white transition hover:bg-blue-800"
-                          >
-                            Continue to final confirmation
-                          </button>
-                        </div>
-                        {measurementStepComplete ? (
                         <form
                           onSubmit={sendEnquiry}
                           className="overflow-hidden rounded-3xl border-2 border-blue-200 bg-gradient-to-b from-blue-50 to-white shadow-sm"
@@ -897,100 +1262,27 @@ export default function ProjectConversation() {
                                 4,000 characters
                               </span>
                             </label>
-                            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                                <div>
-                                  <h5 className="font-semibold text-slate-950">
-                                    Project photos
-                                  </h5>
-                                  <p className="mt-1 text-xs leading-5 text-slate-500">
-                                    Optional. Add as many as needed, up to 5 MB
-                                    each. Every photo needs a short description.
-                                  </p>
-                                </div>
-                                <label className="inline-flex min-h-10 cursor-pointer items-center justify-center rounded-full border border-blue-200 bg-blue-50 px-4 text-sm font-semibold text-blue-700 transition hover:bg-blue-100">
-                                  Add photos
-                                  <input
-                                    type="file"
-                                    accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
-                                    multiple
-                                    onChange={addPhotos}
-                                    className="sr-only"
-                                  />
-                                </label>
-                              </div>
-                              {photos.length > 0 ? (
-                                <div className="mt-4 space-y-4">
-                                  {photos.map((photo, index) => (
-                                    <div
-                                      key={photo.id}
-                                      className="rounded-2xl border border-slate-200 bg-slate-50 p-3"
-                                    >
-                                      <div className="flex gap-3">
-                                        <Image
-                                          src={photo.previewUrl}
-                                          alt=""
-                                          width={96}
-                                          height={96}
-                                          unoptimized
-                                          className="size-24 shrink-0 rounded-xl object-cover"
-                                        />
-                                        <div className="min-w-0 flex-1">
-                                          <p className="truncate text-sm font-semibold text-slate-900">
-                                            Photo {index + 1}: {photo.file.name}
-                                          </p>
-                                          <p className="mt-1 text-xs text-slate-500">
-                                            {(photo.file.size / 1024 / 1024).toFixed(
-                                              1,
-                                            )}{" "}
-                                            MB
-                                          </p>
-                                          <button
-                                            type="button"
-                                            onClick={() => removePhoto(photo.id)}
-                                            className="mt-2 text-xs font-semibold text-red-700 hover:text-red-800"
-                                          >
-                                            Remove photo
-                                          </button>
-                                        </div>
-                                      </div>
-                                      <label className="mt-3 block text-sm font-medium text-slate-800">
-                                        What does this photo show?
-                                        <textarea
-                                          value={photo.description}
-                                          onChange={(event) =>
-                                            setPhotos((current) =>
-                                              current.map((item) =>
-                                                item.id === photo.id
-                                                  ? {
-                                                      ...item,
-                                                      description:
-                                                        event.target.value,
-                                                    }
-                                                  : item,
-                                              ),
-                                            )
-                                          }
-                                          rows={3}
-                                          maxLength={2_000}
-                                          required
-                                          placeholder="Describe the area, condition, or detail the builder should notice."
-                                          className="mt-2 w-full resize-y rounded-xl border border-slate-200 bg-white px-3 py-2.5 font-normal leading-6 text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-                                        />
-                                      </label>
-                                    </div>
-                                  ))}
-                                </div>
-                              ) : null}
-                              {photoError ? (
-                                <p
-                                  className="mt-3 text-sm font-medium text-red-700"
-                                  role="alert"
-                                >
-                                  {photoError}
-                                </p>
-                              ) : null}
-                            </div>
+                            <label className="flex cursor-pointer items-start gap-3 rounded-2xl border border-slate-200 bg-white p-4 text-sm leading-6 text-slate-700 shadow-sm transition hover:border-blue-300">
+                              <input
+                                type="checkbox"
+                                checked={includeCostEstimate}
+                                onChange={(event) =>
+                                  setIncludeCostEstimate(event.target.checked)
+                                }
+                                className="mt-0.5 size-5 shrink-0 accent-blue-700"
+                              />
+                              <span>
+                                <strong className="block font-semibold text-slate-950">
+                                  Include an early cost estimate
+                                </strong>
+                                Optional. BuildSimple will generate a detailed
+                                simple economy UK target cost when it creates the
+                                report. Before pricing, it will compare your
+                                answers with the photo observations and record
+                                any material mismatch. Leave this clear for a
+                                faster report without pricing.
+                              </span>
+                            </label>
                             <label className="flex cursor-pointer items-start gap-3 rounded-2xl border border-slate-200 bg-white p-4 text-sm leading-6 text-slate-700 shadow-sm transition hover:border-blue-300">
                               <input
                                 type="checkbox"
@@ -1003,10 +1295,10 @@ export default function ProjectConversation() {
                               />
                               <span>
                                 <strong className="block font-semibold text-slate-950">
-                                  I’ve checked my project details
+                                  Save this project
                                 </strong>
-                                I confirm the information is accurate and can be
-                                saved securely to my BuildSimple account.
+                                I confirm this project can be saved securely to
+                                my BuildSimple account.
                               </span>
                             </label>
                             <div>
@@ -1016,7 +1308,9 @@ export default function ProjectConversation() {
                                 className="inline-flex min-h-12 w-full items-center justify-center rounded-full bg-blue-700 px-6 font-semibold text-white shadow-md shadow-blue-900/15 transition hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:shadow-none"
                               >
                                 {isSending
-                                  ? "Preparing report and saving..."
+                                  ? includeCostEstimate
+                                    ? "Checking evidence, preparing estimate, and saving..."
+                                    : "Preparing report and saving..."
                                   : "Confirm and save project"}
                               </button>
                               <p className="mt-3 text-center text-xs leading-5 text-slate-500">
@@ -1035,8 +1329,6 @@ export default function ProjectConversation() {
                             ) : null}
                           </div>
                         </form>
-                        ) : null}
-                        </>
                       )}
                     </>
                   )}
@@ -1062,9 +1354,10 @@ export default function ProjectConversation() {
       </div>
 
       <div className="border-t border-slate-100 bg-white px-5 py-3 text-center text-xs text-slate-500">
-        Project details are reviewed automatically by BuildSimple after the brief
-        is complete. Contact details are never included.
+        BuildSimple reviews the project only when you request an assessment.
+        Applicant details are never included in the AI request.
       </div>
-    </div>
+      </div>
+    </>
   );
 }

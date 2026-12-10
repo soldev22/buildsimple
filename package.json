@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --test lib/server/auth-claims.test.mjs"
+    "test": "node --test lib/server/auth-claims.test.mjs lib/cost-estimate.test.mjs lib/cost-challenge.test.mjs"
   },
   "dependencies": {
     "@azure/cosmos": "^4.10.3",

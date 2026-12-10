@@ -47,6 +47,13 @@ function safeFileName(fileName: string) {
   return sanitized || "project-photo";
 }
 
+function ownerPath(ownerIdentifier: string) {
+  return createHash("sha256")
+    .update(ownerIdentifier)
+    .digest("hex")
+    .slice(0, 32);
+}
+
 async function createSasUrl(
   blobName: string,
   permissions: string,
@@ -75,12 +82,22 @@ async function createSasUrl(
   return `${blobClient.url}?${sas.toString()}`;
 }
 
-export async function createPhotoUploadUrl(fileName: string) {
-  const blobName = `project-photos/${crypto.randomUUID()}/${safeFileName(fileName)}`;
+export async function createPhotoUploadUrl(
+  ownerIdentifier: string,
+  fileName: string,
+) {
+  const blobName = `project-photos/${ownerPath(ownerIdentifier)}/${crypto.randomUUID()}/${safeFileName(fileName)}`;
   return {
     blobName,
     uploadUrl: await createSasUrl(blobName, "cw", 15),
   };
+}
+
+export function isOwnedProjectPhotoBlob(
+  blobName: string,
+  ownerIdentifier: string,
+) {
+  return blobName.startsWith(`project-photos/${ownerPath(ownerIdentifier)}/`);
 }
 
 export async function createDimensionUploadUrl(
@@ -89,10 +106,7 @@ export async function createDimensionUploadUrl(
   photoId: string,
   fileName: string,
 ) {
-  const owner = createHash("sha256")
-    .update(ownerIdentifier)
-    .digest("hex")
-    .slice(0, 32);
+  const owner = ownerPath(ownerIdentifier);
   const blobName = `dimension-projects/${owner}/${projectId}/${photoId}-${safeFileName(fileName)}`;
   return {
     blobName,
@@ -105,7 +119,7 @@ export async function uploadProjectReport(
   enquiryId: string,
   report: Uint8Array,
 ) {
-  const owner = createHash("sha256").update(email).digest("hex").slice(0, 32);
+  const owner = ownerPath(email);
   const blobName = `saved-projects/${owner}/${enquiryId}/project-report.pdf`;
   await getServiceClient()
     .getContainerClient(getContainerName())
@@ -117,7 +131,7 @@ export async function uploadProjectReport(
 }
 
 export function createPhotoReadUrl(blobName: string) {
-  return createSasUrl(blobName, "r", 7 * 24 * 60);
+  return createSasUrl(blobName, "r", (6 * 24 + 23) * 60);
 }
 
 export function createDimensionReadUrl(blobName: string) {
@@ -128,6 +142,13 @@ export async function deleteDimensionBlob(blobName: string) {
   await getServiceClient()
     .getContainerClient(getContainerName())
     .deleteBlob(blobName, { deleteSnapshots: "include" });
+}
+
+export async function deleteBlobIfExists(blobName: string) {
+  await getServiceClient()
+    .getContainerClient(getContainerName())
+    .getBlockBlobClient(blobName)
+    .deleteIfExists({ deleteSnapshots: "include" });
 }
 
 export async function downloadPhoto(blobName: string) {
