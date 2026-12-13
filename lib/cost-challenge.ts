@@ -5,6 +5,7 @@ import {
 } from "./cost-estimate.ts";
 
 export type CostChallengeAdjustment = {
+  itemIndex: number;
   category: string;
   currentLow: number;
   currentHigh: number;
@@ -59,6 +60,10 @@ function amount(value: unknown) {
     : null;
 }
 
+function normalizedCategory(value: string) {
+  return value.trim().replace(/\s+/g, " ").toLocaleLowerCase("en-GB");
+}
+
 export function parseCostChallengeScenario(
   value: unknown,
   baseline: CostEstimate,
@@ -81,10 +86,15 @@ export function parseCostChallengeScenario(
     return null;
   }
 
-  const baselineByCategory = new Map(
-    baseline.items.map((item) => [item.category, item]),
-  );
-  const replacements = new Map<string, CostEstimateItem>();
+  const baselineIndexesByCategory = new Map<string, number[]>();
+  baseline.items.forEach((item, index) => {
+    const category = normalizedCategory(item.category);
+    baselineIndexesByCategory.set(category, [
+      ...(baselineIndexesByCategory.get(category) ?? []),
+      index,
+    ]);
+  });
+  const replacements = new Map<number, CostEstimateItem>();
   const adjustments: CostChallengeAdjustment[] = [];
 
   for (const rawAdjustment of candidate.adjustments) {
@@ -96,7 +106,19 @@ export function parseCostChallengeScenario(
     const rationale = text(adjustment.rationale, 1_000);
     const low = amount(adjustment.low);
     const high = amount(adjustment.high);
-    const current = category ? baselineByCategory.get(category) : undefined;
+    const categoryIndexes = category
+      ? baselineIndexesByCategory.get(normalizedCategory(category)) ?? []
+      : [];
+    const requestedIndex =
+      typeof adjustment.itemIndex === "number" &&
+      Number.isInteger(adjustment.itemIndex)
+        ? adjustment.itemIndex
+        : categoryIndexes.length === 1
+          ? categoryIndexes[0]
+          : null;
+    const current =
+      requestedIndex !== null ? baseline.items[requestedIndex] : undefined;
+    const baselineCategory = current?.category;
 
     if (
       !category ||
@@ -105,14 +127,17 @@ export function parseCostChallengeScenario(
       high === null ||
       low > high ||
       !current ||
-      replacements.has(category)
+      !baselineCategory ||
+      !categoryIndexes.includes(requestedIndex as number) ||
+      replacements.has(requestedIndex as number)
     ) {
       return null;
     }
 
-    replacements.set(category, { ...current, low, high });
+    replacements.set(requestedIndex as number, { ...current, low, high });
     adjustments.push({
-      category,
+      itemIndex: requestedIndex as number,
+      category: baselineCategory,
       currentLow: current.low,
       currentHigh: current.high,
       scenarioLow: low,
@@ -125,7 +150,7 @@ export function parseCostChallengeScenario(
     basis: `Preview scenario only. ${summary}`,
     regionAdjustment: baseline.regionAdjustment,
     items: baseline.items.map(
-      (item) => replacements.get(item.category) ?? item,
+      (item, index) => replacements.get(index) ?? item,
     ),
     contingencyPercent: baseline.contingencyPercent,
     vatRate: baseline.vatRate,
@@ -190,7 +215,20 @@ export function parseCostChallengeMessages(
           item && typeof item === "object"
             ? (item as Record<string, unknown>)
             : {};
+        const storedItemIndex =
+          typeof adjustment.itemIndex === "number" &&
+          Number.isInteger(adjustment.itemIndex)
+            ? adjustment.itemIndex
+            : baseline.items.findIndex(
+                (item) =>
+                  typeof adjustment.category === "string" &&
+                  normalizedCategory(item.category) ===
+                    normalizedCategory(adjustment.category) &&
+                  item.low === adjustment.currentLow &&
+                  item.high === adjustment.currentHigh,
+              );
         return {
+          itemIndex: storedItemIndex,
           category: adjustment.category,
           low: adjustment.scenarioLow,
           high: adjustment.scenarioHigh,

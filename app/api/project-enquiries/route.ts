@@ -18,6 +18,7 @@ import {
 } from "@/lib/server/enquiry-storage";
 import sharp from "sharp";
 import {
+  calculateMidpointEstimate,
   parseCostEstimate,
   type CostEstimate,
 } from "@/lib/cost-estimate";
@@ -26,9 +27,16 @@ import {
   type CostChallengeMessage,
 } from "@/lib/cost-challenge";
 import {
+  parsePhotoMeasurementEvidence,
   validatePricingPhotoMeasurements,
   type PhotoMeasurementEvidence,
 } from "@/lib/project-pricing";
+import { annotateReportImage } from "@/lib/server/photo-annotation";
+import {
+  parseProjectSpaces,
+  totalFloorAreaM2,
+  type ProjectSpace,
+} from "@/lib/project-spaces";
 export { POST } from "../send-enquiry/route";
 
 const uuidPattern =
@@ -73,9 +81,12 @@ type ProjectData = {
   location: string;
   requirements: string;
   contact: string;
+  phone: string;
   addressLine: string;
   townOrCity: string;
   postcode: string;
+  projectFloorAreaM2: number | null;
+  projectSpaces: ProjectSpace[];
   additionalInformation: string;
   imageDecision: "none" | "included";
   followUpAnswers: FollowUpAnswer[];
@@ -105,7 +116,10 @@ function stringList(value: unknown, maximumItems = 12) {
   return value.map((item) => (item as string).trim());
 }
 
-function parseProjectData(value: unknown): ProjectData | null {
+function parseProjectData(
+  value: unknown,
+  requireCurrentMeasurements = false,
+): ProjectData | null {
   if (!value || typeof value !== "object") {
     return null;
   }
@@ -118,9 +132,25 @@ function parseProjectData(value: unknown): ProjectData | null {
   const location = text(candidate.location, 200);
   const requirements = text(candidate.requirements, 4_000);
   const contact = text(candidate.contact, 200);
+  const phone = text(candidate.phone, 40) ?? "Not provided";
   const addressLine = text(candidate.addressLine, 200) ?? "Not provided";
   const townOrCity = text(candidate.townOrCity, 120) ?? "Not provided";
   const postcode = text(candidate.postcode, 20) ?? "Not provided";
+  const projectSpaces = parseProjectSpaces(candidate.projectSpaces);
+  const legacyFloorAreaM2 =
+    candidate.projectFloorAreaM2 === null ||
+    typeof candidate.projectFloorAreaM2 === "undefined"
+      ? null
+      : typeof candidate.projectFloorAreaM2 === "number" &&
+          Number.isFinite(candidate.projectFloorAreaM2) &&
+          candidate.projectFloorAreaM2 > 0 &&
+          candidate.projectFloorAreaM2 <= 100_000
+        ? candidate.projectFloorAreaM2
+        : undefined;
+  const projectFloorAreaM2 =
+    projectSpaces && projectSpaces.length > 0
+      ? totalFloorAreaM2(projectSpaces)
+      : legacyFloorAreaM2;
   const additionalInformation =
     typeof candidate.additionalInformation === "string" &&
     candidate.additionalInformation.length <= 4_000
@@ -175,6 +205,8 @@ function parseProjectData(value: unknown): ProjectData | null {
     !location ||
     !requirements ||
     !contact ||
+    !projectSpaces ||
+    typeof projectFloorAreaM2 === "undefined" ||
     additionalInformation === null ||
     !summary ||
     !feasibility ||
@@ -242,32 +274,13 @@ function parseProjectData(value: unknown): ProjectData | null {
   ) {
     return null;
   }
-  const measurementEvidence: PhotoMeasurementEvidence[] = [];
-  if (Array.isArray(candidate.measurementEvidence)) {
-    for (const value of candidate.measurementEvidence) {
-      if (!value || typeof value !== "object") {
-        return null;
-      }
-      const item = value as Record<string, unknown>;
-      if (
-        typeof item.originalName !== "string" ||
-        typeof item.hasReference !== "boolean" ||
-        (typeof item.referenceMm !== "number" &&
-          item.referenceMm !== null) ||
-        typeof item.measurementCount !== "number" ||
-        !Number.isInteger(item.measurementCount)
-      ) {
-        return null;
-      }
-      measurementEvidence.push({
-        originalName: item.originalName,
-        hasReference: item.hasReference,
-        referenceMm: item.referenceMm,
-        measurementCount: item.measurementCount,
-      });
-    }
+  const measurementEvidence =
+    parsePhotoMeasurementEvidence(candidate.measurementEvidence ?? []) ?? null;
+  if (!measurementEvidence) {
+    return null;
   }
   if (
+    requireCurrentMeasurements &&
     estimate &&
     validatePricingPhotoMeasurements(
       measurementEvidence,
@@ -286,9 +299,12 @@ function parseProjectData(value: unknown): ProjectData | null {
     location,
     requirements,
     contact,
+    phone,
     addressLine,
     townOrCity,
     postcode,
+    projectFloorAreaM2,
+    projectSpaces,
     additionalInformation,
     followUpAnswers,
     assessment: {
@@ -323,6 +339,21 @@ function parseDimensionBlobNames(value: string) {
 
 function sameOrigin(request: Request) {
   return request.headers.get("origin") === new URL(request.url).origin;
+}
+
+function storedEstimateTotal(value: string) {
+  const candidate = JSON.parse(value) as {
+    assessment?: { estimate?: unknown };
+  };
+  const storedEstimate = candidate.assessment?.estimate;
+  if (storedEstimate === null || typeof storedEstimate === "undefined") {
+    return null;
+  }
+  const estimate = parseCostEstimate(storedEstimate);
+  if (!estimate) {
+    throw new Error("Stored project estimate is invalid.");
+  }
+  return calculateMidpointEstimate(estimate).total;
 }
 
 export async function GET(request: Request) {
@@ -381,6 +412,7 @@ export async function GET(request: Request) {
           location: enquiry.location,
           createdAt: enquiry.createdAt,
           updatedAt: enquiry.updatedAt,
+          estimatedTotal: storedEstimateTotal(enquiry.data),
           reportUrl: await createDimensionReadUrl(enquiry.reportBlobName),
         })),
       ),
@@ -424,7 +456,7 @@ export async function PUT(request: Request) {
     );
   }
   const id = typeof candidate.id === "string" ? candidate.id : "";
-  const data = parseProjectData(candidate.data);
+  const data = parseProjectData(candidate.data, true);
   if (!uuidPattern.test(id) || !data) {
     return Response.json(
       { error: "The updated project is invalid." },
@@ -474,7 +506,12 @@ export async function PUT(request: Request) {
           originalName: photo.originalName,
           description: photo.description,
           observation: photo.observation,
-          imageBytes,
+          imageBytes: await annotateReportImage(
+            imageBytes,
+            data.measurementEvidence.find(
+              (evidence) => evidence.originalName === photo.originalName,
+            ),
+          ),
         };
       }),
     );

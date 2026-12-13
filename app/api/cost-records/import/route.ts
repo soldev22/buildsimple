@@ -22,9 +22,12 @@ export async function POST(request: Request) {
       { status: 401 },
     );
   }
-  if (session.role !== "platformAdministrator") {
+  if (
+    session.role !== "builder" &&
+    session.role !== "platformAdministrator"
+  ) {
     return Response.json(
-      { error: "Only a platform administrator can import cost records." },
+      { error: "Only a builder or platform administrator can import cost records." },
       { status: 403 },
     );
   }

@@ -9,6 +9,10 @@ import {
   validatePricingPhotoMeasurements,
   type PhotoMeasurementEvidence,
 } from "@/lib/project-pricing";
+import {
+  parseProjectSpaces,
+  type ProjectSpace,
+} from "@/lib/project-spaces";
 
 type ProjectBrief = {
   projectType: string;
@@ -51,6 +55,7 @@ type EstimateRequest = {
     observation: string;
   }[];
   measurementEvidence: PhotoMeasurementEvidence[];
+  projectSpaces: ProjectSpace[];
 };
 
 type ProjectRequest = AssessmentRequest | EstimateRequest;
@@ -179,6 +184,10 @@ function parseProjectRequest(value: unknown): ProjectRequest | null {
     if (measurementError) {
       return null;
     }
+    const projectSpaces = parseProjectSpaces(candidate.projectSpaces);
+    if (!projectSpaces) {
+      return null;
+    }
     return {
       mode: "estimate",
       brief,
@@ -186,6 +195,7 @@ function parseProjectRequest(value: unknown): ProjectRequest | null {
       photoEvidence,
       measurementEvidence:
         candidate.measurementEvidence as PhotoMeasurementEvidence[],
+      projectSpaces,
     };
   }
 
@@ -261,7 +271,7 @@ export async function POST(request: Request) {
       "BuildSimple assessment is missing its model configuration.",
     );
     return Response.json(
-      { error: "The AI assessment service is not configured." },
+      { error: "The project assessment service is not configured." },
       { status: 503 },
     );
   }
@@ -282,12 +292,22 @@ export async function POST(request: Request) {
   try {
     const { brief, followUpAnswers } = projectRequest;
     if (projectRequest.mode === "estimate") {
+      if (projectRequest.projectSpaces.length === 0) {
+        return Response.json(
+          {
+            error:
+              "Add at least one space with its length, width, and height before requesting a cost estimate.",
+          },
+          { status: 400 },
+        );
+      }
       return Response.json(
         await createEvidenceCheckedEstimate({
           brief,
           followUpAnswers,
           photoEvidence: projectRequest.photoEvidence,
           measurementEvidence: projectRequest.measurementEvidence,
+          projectSpaces: projectRequest.projectSpaces,
           tenantId: session.tenantId,
         }),
       );
@@ -371,7 +391,7 @@ export async function POST(request: Request) {
   } catch (error) {
     console.error("BuildSimple assessment failed.", error);
     return Response.json(
-      { error: "The AI assessment service is currently unavailable." },
+      { error: "The project assessment service is currently unavailable." },
       { status: 500 },
     );
   }

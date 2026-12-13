@@ -15,6 +15,12 @@ import {
 } from "react";
 import type { PhotoDimensionerHandle } from "./photo-dimensioner";
 import EmbeddedPhotoDimensioner from "./embedded-photo-dimensioner";
+import ProjectSpacesEditor, {
+  draftsToSpaces,
+  newSpaceDraft,
+  type SpaceDraft,
+} from "./project-spaces-editor";
+import { totalFloorAreaM2 } from "@/lib/project-spaces";
 
 type ProjectStep = {
   key:
@@ -26,6 +32,7 @@ type ProjectStep = {
     | "location"
     | "requirements"
     | "contact"
+    | "phone"
     | "addressLine"
     | "townOrCity"
     | "postcode";
@@ -132,8 +139,14 @@ const projectSteps: ProjectStep[] = [
   {
     key: "location",
     label: "Location",
-    question: "Where will the project be located?",
-    placeholder: "Town, city, or postcode",
+    question: "Confirm the address where the project will take place",
+    placeholder: "Full project address",
+  },
+  {
+    key: "phone",
+    label: "Applicant phone",
+    question: "What phone number should appear on the project report?",
+    placeholder: "Phone number",
   },
   {
     key: "requirements",
@@ -209,6 +222,13 @@ export default function ProjectConversation() {
     Record<string, string>
   >({});
   const [additionalInformation, setAdditionalInformation] = useState("");
+  const [spaceDrafts, setSpaceDrafts] = useState<SpaceDraft[]>(() => [
+    newSpaceDraft(),
+  ]);
+  const [spacesStatus, setSpacesStatus] = useState<"pending" | "done">(
+    "pending",
+  );
+  const [spacesError, setSpacesError] = useState("");
   const [isConfirmed, setIsConfirmed] = useState(false);
   const [includeCostEstimate, setIncludeCostEstimate] = useState(false);
   const [isSending, setIsSending] = useState(false);
@@ -336,7 +356,11 @@ export default function ProjectConversation() {
     const nextStep = currentStep + 1;
     setCurrentAnswer(
       nextStep < projectSteps.length
-        ? (answers[projectSteps[nextStep].key] ?? "")
+        ? projectSteps[nextStep].key === "location"
+          ? [answers.addressLine, answers.townOrCity, answers.postcode]
+              .filter(Boolean)
+              .join(", ")
+          : (answers[projectSteps[nextStep].key] ?? "")
         : "",
     );
     setCurrentStep(nextStep);
@@ -365,6 +389,7 @@ export default function ProjectConversation() {
       setFollowUpAnswers([]);
       setCurrentFollowUpAnswers({});
       setImageDecision("pending");
+      setSpacesStatus("pending");
     }
   }
 
@@ -377,6 +402,9 @@ export default function ProjectConversation() {
     setFollowUpAnswers([]);
     setCurrentFollowUpAnswers({});
     setAdditionalInformation("");
+    setSpaceDrafts([newSpaceDraft()]);
+    setSpacesStatus("pending");
+    setSpacesError("");
     setIsConfirmed(false);
     setIncludeCostEstimate(false);
     setSendError("");
@@ -539,18 +567,93 @@ export default function ProjectConversation() {
             evidence.originalName === photo.file.name &&
             evidence.hasReference &&
             evidence.referenceMm &&
+            evidence.measurementCount > 0 &&
             acceptedScaledPhotoNames.includes(photo.file.name),
         ),
     );
     if (unscaledPhoto) {
       setPhotoError(
-        `Add and accept a known reference dimension for "${unscaledPhoto.file.name}" before continuing.`,
+        `Add and accept a known reference dimension and at least one measurement for "${unscaledPhoto.file.name}" before continuing.`,
       );
       setScalingPhotoName(unscaledPhoto.file.name);
       return;
     }
     setPhotoError("");
     setImageDecision("included");
+  }
+
+  function continueFromSpaces(skip = false) {
+    if (skip) {
+      setSpaceDrafts([]);
+      setSpacesError("");
+      setSpacesStatus("done");
+      return;
+    }
+    const { spaces, error } = draftsToSpaces(spaceDrafts);
+    if (error) {
+      setSpacesError(error);
+      return;
+    }
+    if (spaces.length === 0) {
+      setSpacesError(
+        "Add at least one space, or choose to skip measurements for now.",
+      );
+      return;
+    }
+    setSpacesError("");
+    setSpacesStatus("done");
+  }
+
+  function projectSpacesPanel() {
+    return (
+      <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
+        <p className="text-xs font-bold uppercase tracking-[0.16em] text-blue-700">
+          Measurements and fixtures
+        </p>
+        <h4 className="mt-2 text-xl font-bold text-slate-950">
+          Tell us the size of each space
+        </h4>
+        <p className="mt-2 text-sm leading-6 text-slate-600">
+          Enter length × width × height for every room or area in the
+          project, plus the sockets, lights, switches and other fixtures you
+          need. BuildSimple uses these to calculate floor and wall areas and
+          produce a more accurate estimate.
+        </p>
+        <div className="mt-4">
+          <ProjectSpacesEditor
+            value={spaceDrafts}
+            onChange={(drafts) => {
+              setSpaceDrafts(drafts);
+              setSpacesError("");
+            }}
+          />
+        </div>
+        {spacesError ? (
+          <p
+            className="mt-4 rounded-xl bg-red-50 px-4 py-3 text-sm font-medium text-red-700"
+            role="alert"
+          >
+            {spacesError}
+          </p>
+        ) : null}
+        <div className="mt-5 flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={() => continueFromSpaces()}
+            className="inline-flex min-h-11 items-center justify-center rounded-full bg-blue-700 px-5 text-sm font-semibold text-white transition hover:bg-blue-800"
+          >
+            Save measurements and continue
+          </button>
+          <button
+            type="button"
+            onClick={() => continueFromSpaces(true)}
+            className="text-sm font-semibold text-slate-600 hover:text-slate-900"
+          >
+            Skip for now (no cost estimate)
+          </button>
+        </div>
+      </section>
+    );
   }
 
   function projectImagePanel() {
@@ -568,6 +671,28 @@ export default function ProjectConversation() {
             do not have any images, mark the project as having none before
             continuing to the final assessment.
           </p>
+          <div className="mt-4 flex aspect-video items-center justify-center rounded-2xl border-2 border-dashed border-blue-200 bg-blue-50 text-center">
+            <div className="px-6">
+              <span className="mx-auto flex size-12 items-center justify-center rounded-full bg-blue-700 text-lg text-white">
+                ▶
+              </span>
+              <p className="mt-3 font-semibold text-blue-950">
+                Photo guidance video
+              </p>
+              <p className="mt-1 text-sm text-blue-800">
+                Video coming soon: how to take clear, useful project pictures.
+              </p>
+            </div>
+          </div>
+          <div className="mt-4 rounded-2xl bg-slate-50 p-4 text-sm leading-6 text-slate-700">
+            <p className="font-semibold text-slate-950">For every image:</p>
+            <ol className="mt-2 list-decimal space-y-1 pl-5">
+              <li>Add a short description of what the image shows.</li>
+              <li>Select <strong>Scale this image</strong>.</li>
+              <li>Draw a yellow reference line over an item with a known size.</li>
+              <li>Draw at least one blue measurement line, then accept the image.</li>
+            </ol>
+          </div>
         </div>
 
         <div
@@ -762,10 +887,11 @@ export default function ProjectConversation() {
                     (evidence) =>
                       evidence.originalName === scalingPhotoName &&
                       evidence.hasReference &&
-                      evidence.referenceMm,
+                      evidence.referenceMm &&
+                      evidence.measurementCount > 0,
                   )
-                    ? "This image has a valid scale and is ready to accept."
-                    : "Draw a reference line and enter its known dimension to continue."}
+                    ? "This image has a valid scale and measurement and is ready to accept."
+                    : "Draw a reference line, enter its known dimension, and add at least one measurement."}
                 </p>
                 <button
                   type="button"
@@ -774,7 +900,8 @@ export default function ProjectConversation() {
                       (evidence) =>
                         evidence.originalName === scalingPhotoName &&
                         evidence.hasReference &&
-                        evidence.referenceMm,
+                        evidence.referenceMm &&
+                        evidence.measurementCount > 0,
                     )
                   }
                   onClick={() => {
@@ -878,6 +1005,23 @@ export default function ProjectConversation() {
       setPhotoError("Please describe what is shown in every uploaded photo.");
       return;
     }
+    const { spaces: projectSpaces, error: spaceError } =
+      draftsToSpaces(spaceDrafts);
+    if (spaceError) {
+      setSpacesError(spaceError);
+      setSpacesStatus("pending");
+      return;
+    }
+    if (includeCostEstimate && projectSpaces.length === 0) {
+      setSpacesError(
+        "A cost estimate needs the length, width and height of at least one space. Add your measurements, then continue.",
+      );
+      if (spaceDrafts.length === 0) {
+        setSpaceDrafts([newSpaceDraft()]);
+      }
+      setSpacesStatus("pending");
+      return;
+    }
     if (includeCostEstimate) {
       if (
         photos.length === 0 ||
@@ -887,7 +1031,7 @@ export default function ProjectConversation() {
         )
       ) {
         setPhotoError(
-          "To request an estimate, every project image needs a known reference dimension. Return to the image panel and calibrate each photo.",
+          "Add a short description, a known reference dimension, and at least one measurement for every project image.",
         );
         setImageDecision("pending");
         return;
@@ -919,18 +1063,18 @@ export default function ProjectConversation() {
           location: answers.location,
           requirements: answers.requirements,
           contact: answers.contact,
+          phone: answers.phone,
           addressLine: answers.addressLine,
           townOrCity: answers.townOrCity,
           postcode: answers.postcode,
+          projectSpaces,
           additionalInformation,
           followUpAnswers,
           assessment,
           includeCostEstimate,
           imageDecision,
           photos: uploadedPhotos,
-          measurementEvidence: includeCostEstimate
-            ? measurementEvidence
-            : [],
+          measurementEvidence,
           confirmed: true,
         }),
       });
@@ -1227,7 +1371,7 @@ export default function ProjectConversation() {
                   <p className="mt-2 text-sm leading-6 text-blue-900">
                     {isAssessing
                       ? "We are preparing clear guidance and checking whether any simple follow-up questions are needed."
-                      : "Check your answers, then request the assessment when you are ready. Your name and address are not sent to the AI."}
+                      : "Check your answers, then request the assessment when you are ready. Applicant contact details are kept separate from the project review."}
                   </p>
                   {isAssessing ? (
                     <div
@@ -1336,10 +1480,44 @@ export default function ProjectConversation() {
                         </p>
                       ) : null}
                     </form>
+                  ) : spacesStatus === "pending" ? (
+                    projectSpacesPanel()
                   ) : imageDecision === "pending" ? (
                     projectImagePanel()
                   ) : (
                     <>
+                      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-4 sm:flex-row sm:items-center sm:justify-between">
+                        <div>
+                          <p className="text-sm font-semibold text-slate-900">
+                            {(() => {
+                              const { spaces } = draftsToSpaces(spaceDrafts);
+                              const total = totalFloorAreaM2(spaces);
+                              return total === null
+                                ? "No space measurements"
+                                : `${spaces.length} ${
+                                    spaces.length === 1 ? "space" : "spaces"
+                                  } measured • ${total.toLocaleString("en-GB", {
+                                    maximumFractionDigits: 2,
+                                  })} m² total floor area`;
+                            })()}
+                          </p>
+                          <p className="mt-1 text-xs text-slate-500">
+                            Measurements are required for a cost estimate.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (spaceDrafts.length === 0) {
+                              setSpaceDrafts([newSpaceDraft()]);
+                            }
+                            setSpacesStatus("pending");
+                          }}
+                          className="text-left text-sm font-semibold text-blue-700 hover:text-blue-900 sm:text-right"
+                        >
+                          Change measurements
+                        </button>
+                      </div>
                       <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-4 sm:flex-row sm:items-center sm:justify-between">
                         <div>
                           <p className="text-sm font-semibold text-slate-900">
@@ -1455,7 +1633,8 @@ export default function ProjectConversation() {
                                 </strong>
                                 Optional. BuildSimple will generate a detailed
                                 initial UK project estimate when it creates the
-                                report. Every image must have a known
+                                report. At least one measured space is needed,
+                                and every image must have a known
                                 dimension reference. BuildSimple will compare
                                 the evidence, then separate labour and
                                 materials, task durations, and order
@@ -1537,7 +1716,7 @@ export default function ProjectConversation() {
 
       <div className="border-t border-slate-100 bg-white px-5 py-3 text-center text-xs text-slate-500">
         BuildSimple reviews the project only when you request an assessment.
-        Applicant details are never included in the AI request.
+        Applicant contact details are not included in the project assessment request.
       </div>
       </div>
     </>

@@ -4,18 +4,15 @@ import { forwardRef, memo, type Ref } from "react";
 import PhotoDimensioner, {
   type PhotoDimensionerHandle,
 } from "./photo-dimensioner";
-
-type Evidence = {
-  originalName: string;
-  hasReference: boolean;
-  referenceMm: number | null;
-  measurementCount: number;
-};
+import type { PhotoMeasurementEvidence } from "@/lib/project-pricing";
 
 type EmbeddedPhotoDimensionerProps = {
   file: File;
   photoName: string;
-  onEvidenceChange: (photoName: string, evidence: Evidence[]) => void;
+  onEvidenceChange: (
+    photoName: string,
+    evidence: PhotoMeasurementEvidence[],
+  ) => void;
 };
 
 const EmbeddedPhotoDimensioner = memo(

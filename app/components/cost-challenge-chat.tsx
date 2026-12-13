@@ -151,7 +151,7 @@ export default function CostChallengeChat({
                       <div className="space-y-2">
                         {message.scenario.adjustments.map((adjustment) => (
                           <div
-                            key={adjustment.category}
+                            key={`${adjustment.itemIndex}-${adjustment.category}`}
                             className="rounded-xl bg-white p-3"
                           >
                             <p className="font-semibold text-slate-950">

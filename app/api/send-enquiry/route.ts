@@ -17,10 +17,17 @@ import {
 } from "@/lib/cost-estimate";
 import { createEvidenceCheckedEstimate } from "@/lib/server/project-costing";
 import {
+  parsePhotoMeasurementEvidence,
   validatePricingPhotoMeasurements,
   type PhotoMeasurementEvidence,
 } from "@/lib/project-pricing";
 import sharp from "sharp";
+import { annotateReportImage } from "@/lib/server/photo-annotation";
+import {
+  parseProjectSpaces,
+  totalFloorAreaM2,
+  type ProjectSpace,
+} from "@/lib/project-spaces";
 
 type FollowUpAnswer = {
   question: string;
@@ -62,9 +69,12 @@ type Enquiry = {
   location: string;
   requirements: string;
   contact: string;
+  phone: string;
   addressLine: string;
   townOrCity: string;
   postcode: string;
+  projectFloorAreaM2: number | null;
+  projectSpaces: ProjectSpace[];
   additionalInformation: string;
   followUpAnswers: FollowUpAnswer[];
   assessment: ProjectAssessment;
@@ -113,8 +123,17 @@ function parseEnquiry(value: unknown): Enquiry | null {
   const candidate = value as Record<string, unknown>;
   const assessment = candidate.assessment as Record<string, unknown> | undefined;
   const estimate = parseCostEstimate(assessment?.estimate);
+  const projectSpaces = parseProjectSpaces(candidate.projectSpaces);
+  const projectFloorAreaM2 =
+    projectSpaces && projectSpaces.length > 0
+      ? totalFloorAreaM2(projectSpaces)
+      : candidate.projectFloorAreaM2 === null ||
+          typeof candidate.projectFloorAreaM2 === "undefined"
+        ? null
+        : candidate.projectFloorAreaM2;
 
   if (
+    !projectSpaces ||
     !isText(candidate.projectType) ||
     !isText(candidate.budget) ||
     !isText(candidate.timeline) ||
@@ -123,9 +142,15 @@ function parseEnquiry(value: unknown): Enquiry | null {
     !isText(candidate.location) ||
     !isText(candidate.requirements, 4_000) ||
     !isText(candidate.contact) ||
+    !isText(candidate.phone, 40) ||
     !isText(candidate.addressLine, 200) ||
     !isText(candidate.townOrCity, 120) ||
     !isText(candidate.postcode, 20) ||
+    (projectFloorAreaM2 !== null &&
+      (typeof projectFloorAreaM2 !== "number" ||
+        !Number.isFinite(projectFloorAreaM2) ||
+        projectFloorAreaM2 <= 0 ||
+        projectFloorAreaM2 > 100_000)) ||
     typeof candidate.additionalInformation !== "string" ||
     candidate.additionalInformation.length > 4_000 ||
     (candidate.imageDecision !== "none" &&
@@ -150,6 +175,9 @@ function parseEnquiry(value: unknown): Enquiry | null {
 
   const followUpAnswers: FollowUpAnswer[] = [];
   const photos: PhotoReference[] = [];
+  const parsedMeasurementEvidence = parsePhotoMeasurementEvidence(
+    candidate.measurementEvidence,
+  );
   const measurementEvidence: PhotoMeasurementEvidence[] = [];
 
   for (const item of candidate.followUpAnswers) {
@@ -193,7 +221,7 @@ function parseEnquiry(value: unknown): Enquiry | null {
       description: photo.description.trim(),
     });
   }
-  if (candidate.includeCostEstimate) {
+  if (photos.length > 0) {
     const measurementError = validatePricingPhotoMeasurements(
       candidate.measurementEvidence,
       photos.map((photo) => photo.originalName),
@@ -201,15 +229,10 @@ function parseEnquiry(value: unknown): Enquiry | null {
     if (measurementError) {
       return null;
     }
-    for (const value of candidate.measurementEvidence) {
-      const item = value as Record<string, unknown>;
-      measurementEvidence.push({
-        originalName: item.originalName as string,
-        hasReference: true,
-        referenceMm: item.referenceMm as number,
-        measurementCount: item.measurementCount as number,
-      });
+    if (!parsedMeasurementEvidence) {
+      return null;
     }
+    measurementEvidence.push(...parsedMeasurementEvidence);
   }
   if (
     (candidate.imageDecision === "none" && photos.length > 0) ||
@@ -227,9 +250,12 @@ function parseEnquiry(value: unknown): Enquiry | null {
     location: candidate.location.trim(),
     requirements: candidate.requirements.trim(),
     contact: candidate.contact.trim(),
+    phone: candidate.phone.trim(),
     addressLine: candidate.addressLine.trim(),
     townOrCity: candidate.townOrCity.trim(),
     postcode: candidate.postcode.trim().toUpperCase(),
+    projectFloorAreaM2,
+    projectSpaces,
     additionalInformation: candidate.additionalInformation.trim(),
     imageDecision: candidate.imageDecision,
     followUpAnswers,
@@ -609,6 +635,15 @@ export async function POST(request: Request) {
   if (!enquiry) {
     return Response.json({ error: "The enquiry is invalid." }, { status: 400 });
   }
+  if (enquiry.includeCostEstimate && enquiry.projectSpaces.length === 0) {
+    return Response.json(
+      {
+        error:
+          "Add at least one space with its length, width, and height before requesting a cost estimate.",
+      },
+      { status: 400 },
+    );
+  }
   if (
     enquiry.photos.some(
       (photo) => !isOwnedProjectPhotoBlob(photo.blobName, authenticatedSubject),
@@ -647,6 +682,7 @@ export async function POST(request: Request) {
           observation: photo.observation,
         })),
         measurementEvidence: enquiry.measurementEvidence,
+        projectSpaces: enquiry.projectSpaces,
         tenantId: session.tenantId,
       });
       completedEnquiry = {
@@ -659,6 +695,20 @@ export async function POST(request: Request) {
         },
       };
     }
+    completedEnquiry = {
+      ...completedEnquiry,
+      photos: await Promise.all(
+        completedEnquiry.photos.map(async (photo) => ({
+          ...photo,
+          reportImage: await annotateReportImage(
+            photo.reportImage,
+            enquiry.measurementEvidence.find(
+              (evidence) => evidence.originalName === photo.originalName,
+            ),
+          ),
+        })),
+      ),
+    };
     saveStage = "generating the project report";
     const report = await createEnquiryReport({
       ...completedEnquiry,

@@ -11,6 +11,7 @@ import {
   useRef,
   useState,
 } from "react";
+import type { PhotoMeasurementEvidence } from "@/lib/project-pricing";
 
 type Point = {
   x: number;
@@ -68,12 +69,7 @@ export type PhotoDimensionerHandle = {
   selectPhotoByName: (name: string) => void;
   addPhotoFile: (file: File) => Promise<void>;
   openProjectPhoto: (enquiryId: string, name: string) => Promise<void>;
-  getMeasurementEvidence: () => {
-    originalName: string;
-    hasReference: boolean;
-    referenceMm: number | null;
-    measurementCount: number;
-  }[];
+  getMeasurementEvidence: () => PhotoMeasurementEvidence[];
 };
 
 type PhotoDimensionerProps = {
@@ -81,14 +77,7 @@ type PhotoDimensionerProps = {
   initialFiles?: File[];
   initialFile?: File;
   initialPhotoName?: string | null;
-  onMeasurementEvidenceChange?: (
-    evidence: {
-      originalName: string;
-      hasReference: boolean;
-      referenceMm: number | null;
-      measurementCount: number;
-    }[],
-  ) => void;
+  onMeasurementEvidenceChange?: (evidence: PhotoMeasurementEvidence[]) => void;
 };
 
 type StoredPhoto = Omit<LocalPhoto, "url" | "file"> & {
@@ -753,6 +742,14 @@ const PhotoDimensioner = forwardRef<
                 ? referenceMm
                 : null,
             measurementCount: photo.measurements.length,
+            annotations: photo.calibration
+              ? {
+                  width: photo.width,
+                  height: photo.height,
+                  calibration: photo.calibration,
+                  measurements: photo.measurements,
+                }
+              : undefined,
           };
         }),
     }),

@@ -1,6 +1,7 @@
 "use client";
 
 import Image from "next/image";
+import Link from "next/link";
 import { ChangeEvent, useEffect, useRef, useState } from "react";
 import {
   calculateMidpointEstimate,
@@ -11,11 +12,19 @@ import type {
   CostChallengeScenario,
 } from "@/lib/cost-challenge";
 import type { PhotoMeasurementEvidence } from "@/lib/project-pricing";
-import CostChallengeChat from "./cost-challenge-chat";
 import CostEstimateTable from "./cost-estimate-table";
 import PhotoDimensioner, {
   type PhotoDimensionerHandle,
 } from "./photo-dimensioner";
+import ProjectSpacesEditor, {
+  draftsToSpaces,
+  spacesToDrafts,
+  type SpaceDraft,
+} from "./project-spaces-editor";
+import {
+  totalFloorAreaM2,
+  type ProjectSpace,
+} from "@/lib/project-spaces";
 
 type SavedProject = {
   id: string;
@@ -24,6 +33,7 @@ type SavedProject = {
   location: string;
   createdAt: string;
   updatedAt: string;
+  estimatedTotal: number | null;
   reportUrl: string;
 };
 
@@ -45,9 +55,12 @@ type ProjectData = {
   location: string;
   requirements: string;
   contact: string;
+  phone: string;
   addressLine: string;
   townOrCity: string;
   postcode: string;
+  projectFloorAreaM2: number | null;
+  projectSpaces?: ProjectSpace[];
   additionalInformation: string;
   imageDecision: "none" | "included";
   followUpAnswers: { question: string; answer: string }[];
@@ -153,6 +166,7 @@ export default function SavedProjectReports({
   const [costChallengeError, setCostChallengeError] = useState("");
   const [isChallengingCost, setIsChallengingCost] = useState(false);
   const [activeEditSection, setActiveEditSection] = useState<1 | 2 | 3 | 4>(1);
+  const [spaceDrafts, setSpaceDrafts] = useState<SpaceDraft[]>([]);
   const previewUrls = useRef(new Set<string>());
   const dimensionerRef = useRef<PhotoDimensionerHandle>(null);
 
@@ -245,12 +259,16 @@ export default function SavedProjectReports({
     }
   }
 
-  async function editProject(id: string) {
+  async function editProject(
+    id: string,
+    section: 1 | 2 | 3 | 4 = 1,
+  ) {
     setError("");
     setMessage("");
     clearNewPhotos();
     try {
       const project = await fetchProject(id);
+      setViewingProject(null);
       setEditingProject({
         ...project,
         data: {
@@ -259,9 +277,10 @@ export default function SavedProjectReports({
         },
       });
       setIncludeCostEstimate(Boolean(project.data.assessment.estimate));
+      setSpaceDrafts(spacesToDrafts(project.data.projectSpaces ?? []));
       setCostChallengeQuestion("");
       setCostChallengeError("");
-      setActiveEditSection(1);
+      setActiveEditSection(section);
     } catch (openError) {
       setError(
         openError instanceof Error
@@ -419,6 +438,30 @@ export default function SavedProjectReports({
       setError("Add a description and report observation for every new photo.");
       return;
     }
+    const { spaces: projectSpaces, error: spaceError } =
+      draftsToSpaces(spaceDrafts);
+    if (spaceError) {
+      setError(spaceError);
+      setActiveEditSection(1);
+      return;
+    }
+    if (
+      includeCostEstimate &&
+      !editingProject.data.assessment.estimate &&
+      projectSpaces.length === 0
+    ) {
+      setError(
+        "A cost estimate needs the length, width and height of at least one space. Add them under Measurements and fixtures.",
+      );
+      setActiveEditSection(1);
+      return;
+    }
+    const projectFloorAreaM2 =
+      projectSpaces.length > 0
+        ? totalFloorAreaM2(projectSpaces)
+        : editingProject.data.projectSpaces?.length
+          ? null
+          : editingProject.data.projectFloorAreaM2;
     setIsSaving(true);
     setError("");
     setMessage("");
@@ -478,6 +521,7 @@ export default function SavedProjectReports({
               })),
             ],
             measurementEvidence,
+            projectSpaces,
           }),
         });
         const estimateResult = (await estimateResponse.json()) as {
@@ -511,6 +555,8 @@ export default function SavedProjectReports({
           data: {
             ...editingProject.data,
             measurementEvidence,
+            projectSpaces,
+            projectFloorAreaM2,
             imageDecision:
               editingProject.data.photos.length + uploadedPhotos.length > 0
                 ? "included"
@@ -675,6 +721,11 @@ export default function SavedProjectReports({
                   <h3 className="font-semibold text-slate-900">
                     {project.name}
                   </h3>
+                  <p className="mt-1 text-base font-bold text-blue-800">
+                    {project.estimatedTotal === null
+                      ? "No project estimate yet"
+                      : `Estimated total ${pounds(project.estimatedTotal)}`}
+                  </p>
                   <p className="mt-1 text-sm text-slate-600">
                     Updated{" "}
                     {new Intl.DateTimeFormat("en-GB", {
@@ -705,6 +756,12 @@ export default function SavedProjectReports({
                   >
                     Edit
                   </button>
+                  <Link
+                    href={`/dashboard/challenge/${project.id}`}
+                    className="inline-flex min-h-10 items-center justify-center rounded-full border border-blue-300 px-4 text-sm font-semibold text-blue-700 hover:bg-blue-50"
+                  >
+                    Challenge price
+                  </Link>
                   <button
                     type="button"
                     onClick={() => void deleteProject(project)}
@@ -765,32 +822,30 @@ export default function SavedProjectReports({
           />
           <div className="border-t border-blue-200 bg-blue-50/40 p-4 sm:p-6">
             {viewingProject.data.assessment.estimate ? (
-              <CostChallengeChat
-                key={viewingProject.id}
-                projectId={viewingProject.id}
-                estimate={viewingProject.data.assessment.estimate}
-                initialMessages={
-                  viewingProject.data.costChallengeMessages
-                }
-                onMessagesChange={(costChallengeMessages) =>
-                  setViewingProject((current) =>
-                    current
-                      ? {
-                          ...current,
-                          data: {
-                            ...current.data,
-                            costChallengeMessages,
-                          },
-                        }
-                      : current,
-                  )
-                }
-              />
+              <Link
+                href={`/dashboard/challenge/${viewingProject.id}`}
+                className="inline-flex min-h-11 items-center rounded-full bg-blue-700 px-5 text-sm font-semibold text-white hover:bg-blue-800"
+              >
+                Open price challenge page
+              </Link>
             ) : (
-              <p className="rounded-xl bg-white px-4 py-3 text-sm text-slate-600">
-                Add an estimate to this report before asking cost what-if
-                questions.
-              </p>
+              <div className="rounded-xl bg-white px-4 py-4">
+                <p className="text-sm leading-6 text-slate-700">
+                  This report does not have a cost estimate yet. Add one before
+                  asking cost what-if questions.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void editProject(viewingProject.id, 3)}
+                  className="mt-3 inline-flex min-h-11 items-center rounded-full bg-blue-700 px-5 text-sm font-semibold text-white hover:bg-blue-800"
+                >
+                  Add cost estimate
+                </button>
+                <p className="mt-2 text-xs leading-5 text-slate-500">
+                  Select “Include an early cost estimate,” then save and
+                  regenerate the report.
+                </p>
+              </div>
             )}
           </div>
         </section>
@@ -833,7 +888,6 @@ export default function SavedProjectReports({
                 [1, "Provided information"],
                 [2, "Assessment"],
                 [3, "Cost estimate"],
-                [4, "Challenge prices"],
               ] as const
             ).map(([section, label]) => (
               <button
@@ -888,6 +942,7 @@ export default function SavedProjectReports({
                 ["buildType", "Main construction"],
                 ["location", "Location"],
                 ["contact", "Contact name"],
+                ["phone", "Phone number"],
                 ["addressLine", "Address line"],
                 ["townOrCity", "Town or city"],
                 ["postcode", "Postcode"],
@@ -904,6 +959,25 @@ export default function SavedProjectReports({
                 />
               </label>
             ))}
+          </div>
+          <div className="mt-4">
+            <p className="text-sm font-semibold text-slate-800">
+              Measurements and fixtures
+            </p>
+            {spaceDrafts.length === 0 &&
+            editingProject.data.projectFloorAreaM2 !== null ? (
+              <p className="mt-1 text-xs leading-5 text-slate-500">
+                This project currently has a manually entered floor area of{" "}
+                {editingProject.data.projectFloorAreaM2.toLocaleString("en-GB")}{" "}
+                m². Adding spaces will replace it with the calculated total.
+              </p>
+            ) : null}
+            <div className="mt-2">
+              <ProjectSpacesEditor
+                value={spaceDrafts}
+                onChange={setSpaceDrafts}
+              />
+            </div>
           </div>
           <label className="mt-4 block text-sm font-semibold text-slate-800">
             Requirements
@@ -1106,6 +1180,38 @@ export default function SavedProjectReports({
                     ),
                   )}
                 </ul>
+                <div className="mt-4 rounded-lg border border-amber-300 bg-white/70 p-3">
+                  <p className="text-sm font-bold">
+                    Where to add this information
+                  </p>
+                  <ul className="mt-2 space-y-1 text-sm leading-6">
+                    <li>
+                      • Add room sizes (length × width × height) and fixture
+                      counts such as sockets, lights and switches under
+                      <strong> Measurements and fixtures</strong>.
+                    </li>
+                    <li>
+                      • Add specifications and scope decisions to
+                      <strong> Requirements</strong> or{" "}
+                      <strong>Additional notes</strong>.
+                    </li>
+                    <li>
+                      • Use <strong>Add pictures</strong> for elevation and
+                      interior photos, then describe what each image shows.
+                    </li>
+                    <li>
+                      • Use <strong>Scale this image</strong> to add known
+                      dimensions and measurement lines to each relevant photo.
+                    </li>
+                  </ul>
+                  <button
+                    type="button"
+                    onClick={() => setActiveEditSection(1)}
+                    className="mt-3 inline-flex min-h-10 items-center rounded-full bg-amber-900 px-4 text-sm font-semibold text-white hover:bg-amber-950"
+                  >
+                    Go to project details and photos
+                  </button>
+                </div>
               </div>
             ) : null}
             {includeCostEstimate &&
@@ -1216,7 +1322,7 @@ export default function SavedProjectReports({
                               <div className="space-y-2">
                                 {message.scenario.adjustments.map((adjustment) => (
                                   <div
-                                    key={adjustment.category}
+                                    key={`${adjustment.itemIndex}-${adjustment.category}`}
                                     className="rounded-xl bg-white p-3"
                                   >
                                     <p className="font-semibold text-slate-950">

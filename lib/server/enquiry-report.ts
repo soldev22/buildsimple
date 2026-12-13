@@ -9,6 +9,11 @@ import {
   calculateMidpointEstimate,
   type CostEstimate,
 } from "@/lib/cost-estimate";
+import {
+  fixtureSummary,
+  spaceMetrics,
+  type ProjectSpace,
+} from "@/lib/project-spaces";
 
 type ReportPhoto = {
   originalName: string;
@@ -26,9 +31,12 @@ type ReportEnquiry = {
   location: string;
   requirements: string;
   contact: string;
+  phone: string;
   addressLine: string;
   townOrCity: string;
   postcode: string;
+  projectFloorAreaM2: number | null;
+  projectSpaces: ProjectSpace[];
   additionalInformation: string;
   imageDecision: "none" | "included";
   followUpAnswers: { question: string; answer: string }[];
@@ -228,6 +236,11 @@ export async function createEnquiryReport(enquiry: ReportEnquiry) {
     y -= 32;
   }
 
+  function sectionHeading(value: string, eyebrow: string) {
+    addPage();
+    heading(value, eyebrow);
+  }
+
   function metricPair(
     left: { label: string; value: string },
     right: { label: string; value: string },
@@ -273,6 +286,111 @@ export async function createEnquiryReport(enquiry: ReportEnquiry) {
       });
     });
     y -= cardHeight + 12;
+  }
+
+  function summaryTable(
+    items: { label: string; value: string }[],
+  ) {
+    const columnWidth = contentWidth / items.length;
+    const height = 58;
+    ensureSpace(height + 12);
+    const top = y;
+    items.forEach((item, index) => {
+      const x = margin + index * columnWidth;
+      page.drawRectangle({
+        borderColor: colors.border,
+        borderWidth: 0.7,
+        color: index % 2 === 0 ? colors.surface : colors.paleBlue,
+        height,
+        width: columnWidth,
+        x,
+        y: top - height,
+      });
+      page.drawText(pdfText(item.label.toUpperCase()), {
+        color: colors.blue,
+        font: bold,
+        size: 5.5,
+        x: x + 7,
+        y: top - 17,
+      });
+      const valueLines = wrapText(
+        pdfText(item.value),
+        bold,
+        8,
+        columnWidth - 14,
+      ).slice(0, 2);
+      drawLines(valueLines, {
+        color: colors.navy,
+        font: bold,
+        lineHeight: 11,
+        size: 8,
+        x: x + 7,
+        y: top - 36,
+      });
+    });
+    y -= height + 12;
+  }
+
+  function workPackageTable(
+    items: { category: string; description: string; amount: number }[],
+  ) {
+    const categoryWidth = 130;
+    const amountWidth = 82;
+    const descriptionWidth = contentWidth - categoryWidth - amountWidth;
+    for (const item of items) {
+      const descriptionLines = wrapText(
+        pdfText(item.description),
+        regular,
+        8,
+        descriptionWidth - 14,
+      );
+      const rowHeight = Math.max(30, 14 + descriptionLines.length * 10);
+      ensureSpace(rowHeight);
+      const top = y;
+      const columns = [
+        { x: margin, width: categoryWidth },
+        { x: margin + categoryWidth, width: descriptionWidth },
+        {
+          x: margin + categoryWidth + descriptionWidth,
+          width: amountWidth,
+        },
+      ];
+      columns.forEach((column) =>
+        page.drawRectangle({
+          borderColor: colors.border,
+          borderWidth: 0.7,
+          color: colors.white,
+          height: rowHeight,
+          width: column.width,
+          x: column.x,
+          y: top - rowHeight,
+        }),
+      );
+      page.drawText(pdfText(item.category), {
+        color: colors.navy,
+        font: bold,
+        size: 8,
+        x: margin + 7,
+        y: top - 18,
+      });
+      drawLines(descriptionLines, {
+        color: colors.slate,
+        font: regular,
+        lineHeight: 10,
+        size: 8,
+        x: margin + categoryWidth + 7,
+        y: top - 18,
+      });
+      page.drawText(pounds(item.amount), {
+        color: colors.navy,
+        font: bold,
+        size: 8,
+        x: pageWidth - margin - amountWidth + 7,
+        y: top - 18,
+      });
+      y -= rowHeight;
+    }
+    y -= 12;
   }
 
   function card(
@@ -432,14 +550,44 @@ export async function createEnquiryReport(enquiry: ReportEnquiry) {
   });
   y -= heroHeight + 18;
 
-  heading("Applicant details", "01 / Applicant");
-  card("Applicant name", enquiry.contact);
-  card(
-    "Applicant address",
-    `${enquiry.addressLine}\n${enquiry.townOrCity}\n${enquiry.postcode}`,
-  );
+  if (enquiry.projectFloorAreaM2 !== null) {
+    const estimatedCostPerM2 = enquiry.assessment.estimate
+      ? calculateMidpointEstimate(enquiry.assessment.estimate).total /
+        enquiry.projectFloorAreaM2
+      : null;
+    metricPair(
+      {
+        label: "Total project floor area",
+        value: `${enquiry.projectFloorAreaM2.toLocaleString("en-GB", {
+          maximumFractionDigits: 1,
+        })} m²`,
+      },
+      {
+        label: "Estimated cost per m²",
+        value:
+          estimatedCostPerM2 === null
+            ? "Unavailable until estimated"
+            : pounds(estimatedCostPerM2),
+      },
+    );
+  }
 
-  heading("Project overview", "02 / Brief");
+  card("Executive summary", enquiry.assessment.summary, {
+    accent: colors.navy,
+    background: colors.paleBlue,
+    valueFont: bold,
+    valueSize: 11,
+  });
+
+  sectionHeading("Applicant details", "01 / Applicant");
+  card("Applicant name", enquiry.contact);
+  metricPair(
+    { label: "Phone", value: enquiry.phone },
+    { label: "Email", value: enquiry.contact.match(/<([^>]+)>/)?.[1] ?? "Private account" },
+  );
+  card("Applicant address", `${enquiry.addressLine}\n${enquiry.townOrCity}\n${enquiry.postcode}`);
+
+  sectionHeading("Project overview", "02 / Brief");
   metricPair(
     { label: "Project type", value: enquiry.projectType },
     { label: "Budget", value: enquiry.budget },
@@ -453,8 +601,35 @@ export async function createEnquiryReport(enquiry: ReportEnquiry) {
     { label: "Main construction", value: enquiry.buildType },
   );
   card("Requirements", enquiry.requirements);
+  if (enquiry.projectSpaces.length > 0) {
+    heading("Spaces and fixtures");
+    const metres = (value: number) =>
+      value.toLocaleString("en-GB", { maximumFractionDigits: 2 });
+    for (const space of enquiry.projectSpaces) {
+      const metrics = spaceMetrics(space);
+      summaryTable([
+        { label: "Space", value: space.name },
+        {
+          label: "L × W × H",
+          value: `${metres(space.lengthM)} × ${metres(space.widthM)} × ${metres(space.heightM)} m`,
+        },
+        { label: "Floor area", value: `${metres(metrics.floorAreaM2)} m²` },
+        { label: "Wall area (gross)", value: `${metres(metrics.wallAreaM2)} m²` },
+        { label: "Volume", value: `${metres(metrics.volumeM3)} m³` },
+      ]);
+      const fixtures = fixtureSummary(space.fixtures);
+      card(
+        `${space.name} fixtures`,
+        fixtures.length > 0 ? fixtures.join("  •  ") : "None recorded",
+      );
+    }
+  }
+  card(
+    "Project location map",
+    `Open in Google Maps: https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(enquiry.location)}`,
+  );
 
-  heading("Clarification details", "03 / Discovery");
+  sectionHeading("Clarification details", "03 / Discovery");
   if (enquiry.followUpAnswers.length === 0) {
     card("Review status", "Nothing provided");
   } else {
@@ -463,14 +638,13 @@ export async function createEnquiryReport(enquiry: ReportEnquiry) {
     });
   }
 
-  heading("Additional information", "04 / Client notes");
+  sectionHeading("Additional information", "04 / Client notes");
   card(
     "Additional project context",
     enquiry.additionalInformation || "Nothing provided",
   );
 
-  addPage();
-  heading("Project images", "05 / Visual review");
+  sectionHeading("Project images", "05 / Visual review");
   if (enquiry.photos.length > 0) {
     for (const [index, photo] of enquiry.photos.entries()) {
       await reportPhoto(photo, index);
@@ -479,68 +653,42 @@ export async function createEnquiryReport(enquiry: ReportEnquiry) {
     card("Images", "Nothing provided");
   }
 
-  addPage();
-  heading("BuildSimple assessment", "06 / Executive review");
-  card("Executive summary", enquiry.assessment.summary, {
-    accent: colors.navy,
-    background: colors.paleBlue,
-    valueFont: bold,
-    valueSize: 12,
-  });
+  sectionHeading("BuildSimple assessment", "06 / Executive review");
   card("Feasibility", enquiry.assessment.feasibility);
 
   if (enquiry.assessment.estimate) {
     const estimate = enquiry.assessment.estimate;
     const midpoint = calculateMidpointEstimate(estimate);
-    addPage();
-    heading("Initial project estimate", "07 / Cost plan");
+    sectionHeading("Initial project estimate", "07 / Cost plan");
     if (enquiry.assessment.evidenceCheck.length > 0) {
       card(
         "Evidence check before the estimate",
         enquiry.assessment.evidenceCheck.join("\n"),
       );
     }
+    sectionHeading("Estimate basis", "07 / Cost plan");
     card(
       "Estimate basis",
       estimate.basis,
       { background: colors.paleBlue },
     );
-    midpoint.items.forEach((item) => {
-      card(
-        item.category,
-        `${item.description}\nEstimated cost ${pounds(item.amount)}`,
-      );
-    });
-    metricPair(
+    heading("Work package cost summary");
+    workPackageTable(midpoint.items);
+    heading("Estimate totals");
+    summaryTable([
+      { label: "Subtotal", value: pounds(midpoint.subtotal) },
       {
-        label: "Work package subtotal",
-        value: pounds(midpoint.subtotal),
-      },
-      {
-        label: `Contingency (${estimate.contingencyPercent}%)`,
+        label: `Contingency ${estimate.contingencyPercent}%`,
         value: pounds(midpoint.contingency),
       },
-    );
-    metricPair(
+      { label: `VAT ${estimate.vatRate}%`, value: pounds(midpoint.vat) },
+      { label: "Total", value: pounds(midpoint.total) },
       {
-        label: `VAT (${estimate.vatRate}%)`,
-        value: pounds(midpoint.vat),
-      },
-      {
-        label: "Estimated total",
-        value: pounds(midpoint.total),
-      },
-    );
-    metricPair(
-      {
-        label: "Labour midpoint",
+        label: "Labour",
         value: `${pounds(midpoint.labour)} / ${midpoint.labourDays.toFixed(1)} days`,
       },
-      {
-        label: "Materials midpoint",
-        value: pounds(midpoint.materials),
-      },
-    );
+      { label: "Materials", value: pounds(midpoint.materials) },
+    ]);
     if (estimate.tasks.length > 0) {
       numberedList(
         estimate.tasks.map(
@@ -585,8 +733,7 @@ export async function createEnquiryReport(enquiry: ReportEnquiry) {
       { accent: colors.muted },
     );
   } else if (enquiry.assessment.estimateNotice) {
-    addPage();
-    heading("Estimate information required", "07 / Cost plan");
+    sectionHeading("Estimate information required", "07 / Cost plan");
     card("Why an estimate was not prepared", enquiry.assessment.estimateNotice.reason, {
       accent: colors.risk,
       background: colors.riskSurface,
@@ -594,10 +741,10 @@ export async function createEnquiryReport(enquiry: ReportEnquiry) {
     numberedList(enquiry.assessment.estimateNotice.nextSteps, "risk");
   }
 
-  heading("Risks to consider", "08 / Risk register");
+  sectionHeading("Risks to consider", "08 / Risk register");
   numberedList(enquiry.assessment.risks, "risk");
 
-  heading("Recommended next steps", "09 / Action plan");
+  sectionHeading("Recommended next steps", "09 / Action plan");
   numberedList(enquiry.assessment.recommendations, "success");
 
   ensureSpace(78);

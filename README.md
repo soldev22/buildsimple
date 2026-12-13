@@ -64,23 +64,38 @@ Open [http://localhost:3000](http://localhost:3000).
 
 The `/plan-project` **Plan a project** workflow requires Microsoft Entra
 External ID sign-in before the questionnaire opens. After completing the
-project brief, including the approximate property age and main construction
-type, a client can request an assessment. The assessment is kept out of the
-creation-page summary and is included in the saved report. In the image-upload
-panel, the client can optionally:
+project brief, including a required phone number, confirmation of the project
+address, approximate property age, and main construction type, a client can
+request an assessment. The assessment is kept out of the creation-page summary
+and is included in the saved report.
+
+After the assessment, a **Measurements and fixtures** step asks the client to
+add each room or area with its length × width × height in metres, plus fixture
+counts (sockets, light fittings, switches, radiators, windows, doors, extractor
+fans, alarms, data points and sanitaryware). BuildSimple calculates each
+space's floor area, gross wall area and volume, and the total floor area
+replaces the former manual field. Measurements can be skipped, but at least one
+measured space is required before a cost estimate is generated. Spaces and
+fixtures are passed to the evidence check and estimate, shown in report section
+02, and editable from the dashboard.
+
+The image-upload panel includes a photo
+guidance video placeholder and guides the client to:
 
 1. Select one or more photos into a local gallery.
 2. Choose a photo and draw a reference line over an item with a known size.
 3. Enter that reference size in millimetres.
-4. Draw additional lines to see approximate calculated dimensions.
+4. Draw at least one additional line to see an approximate calculated
+   dimension.
 5. Continue from the image panel to final confirmation and save the project
    with its measurements.
 
 Before final confirmation, the client must either mark the project as having no
-images or add and describe at least one project image. Image measurement is
-available only within this image-upload panel. The panel accepts both file
-selection and drag-and-drop. Included images are stored privately and embedded
-in the generated corporate report.
+images or add, describe, calibrate, and measure every included project image.
+Image measurement is available only within this image-upload panel. The panel
+accepts both file selection and drag-and-drop. Included images are stored
+privately and embedded in the generated corporate report with their accepted
+dimension annotations.
 
 Before final confirmation, photos use browser object URLs and remain on the
 device. Confirming the project stores source photos in the private Blob
@@ -176,14 +191,18 @@ client enters minimal applicant address details, explicitly requests the
 assessment, answers any simple clarification questions, adds final information,
 and checks the confirmation box. A blocking progress panel remains visible
 while the report is generated. No enquiry email is sent. The generated
-corporate report is stored privately and made available as a download. Report
-section 1 contains the applicant details, and project images have their own
-isolated section. Signed-in users can reopen saved reports, edit the structured
+corporate report is stored privately and made available as a download. Its
+front page contains the applicant details, required phone number, and executive
+summary. Project overview, annotated images, evidence review, estimate basis,
+and cost tables use clearly separated pages. The project overview also includes
+an address-based Google Maps link. Signed-in users can reopen saved reports, edit the structured
 project details, clarifications, assessment, photos, and linked measurements,
 then regenerate the PDF with all retained and newly added pictures. Deleting a
 project requires confirmation and permanently removes its report, project
 photos, measurement sets, and measurement photos. Clients can manage only their
 own projects; approved builder staff can manage projects in their tenant.
+Price what-if conversations open on a separate authenticated dashboard page
+and remain preview-only, without replacing the saved baseline estimate.
 
 Cost estimates are optional rather than part of the assessment flow. When
 creating or regenerating a report, the user can request an early UK project
@@ -199,9 +218,10 @@ contractor quotation.
 
 Before requesting prices, the end user must include at least one project image
 and annotate every image with a known reference dimension. The estimate API
-rejects missing, mismatched, or uncalibrated photo evidence. The AI compares
-the brief, clarifications, image observations, and dimensions, and classifies
-the result as either project-specific or generic public-reference guidance.
+rejects missing, mismatched, uncalibrated, or unmeasured photo evidence. The
+assessment service compares the brief, clarifications, image observations, and
+dimensions, and classifies the result as either project-specific or generic
+public-reference guidance.
 
 Project estimates contain a specific task list with labour durations in 0.1-day
 increments and a material schedule with calculated quantities and rounded
@@ -225,9 +245,10 @@ removed.
 Phase 1 pricing data is imported through a strict CSV workflow rather than
 being treated as verified merely because it was generated by a model. Create
 the Cosmos DB container configured by `AZURE_COSMOS_COSTS_CONTAINER` (default
-`costRecords`) with partition key `/tenantId`. Only authenticated users with
-the `PlatformAdministrator` application role can see the dashboard importer or
-call `POST /api/cost-records/import`.
+`costRecords`) with partition key `/tenantId`. Authenticated users with either
+the `Builder` or `PlatformAdministrator` application role can see the dashboard
+importer and call `POST /api/cost-records/import`; imported matrices remain
+isolated to the signed-in account's configured tenant.
 
 The starter file is available at
 [`public/templates/garage-conversion-cost-records.csv`](public/templates/garage-conversion-cost-records.csv).

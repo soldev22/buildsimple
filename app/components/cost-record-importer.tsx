@@ -80,9 +80,9 @@ export default function CostRecordImporter() {
         Import verified cost records
       </h2>
       <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600">
-        Start with the garage-conversion template. Draft rows may have empty
-        prices, but verified rows require complete rates, an effective date,
-        source evidence, and a reviewer.
+        Upload your tenant&apos;s private price matrix using the starter
+        template. Draft rows may have empty prices, but verified rows require
+        complete rates, an effective date, source evidence, and a reviewer.
       </p>
       <div className="mt-5 flex flex-wrap gap-3">
         <a

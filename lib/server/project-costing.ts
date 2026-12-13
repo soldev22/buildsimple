@@ -6,6 +6,10 @@ import {
   validatePricingPhotoMeasurements,
   type PhotoMeasurementEvidence,
 } from "@/lib/project-pricing";
+import {
+  describeProjectSpaces,
+  type ProjectSpace,
+} from "@/lib/project-spaces";
 import { listVerifiedCostRecords } from "./cost-record-store";
 import {
   AZURE_AI_SCOPE,
@@ -29,6 +33,7 @@ type CostingEvidence = {
     observation: string;
   }[];
   measurementEvidence: PhotoMeasurementEvidence[];
+  projectSpaces: ProjectSpace[];
   tenantId: string;
 };
 
@@ -93,14 +98,30 @@ async function requestJson(
   }
 
   const result = (await response.json()) as {
-    choices?: { message?: { content?: string } }[];
+    choices?: {
+      finish_reason?: string;
+      message?: { content?: string };
+    }[];
   };
   const responseContent = result.choices?.[0]?.message?.content;
   if (!responseContent) {
+    console.error("BuildSimple returned an empty costing response.", {
+      finishReason: result.choices?.[0]?.finish_reason,
+      stage,
+    });
     throw new Error("BuildSimple returned an empty costing response.");
   }
 
-  return JSON.parse(responseContent) as unknown;
+  try {
+    return JSON.parse(responseContent) as unknown;
+  } catch (error) {
+    console.error("BuildSimple returned invalid costing JSON.", {
+      finishReason: result.choices?.[0]?.finish_reason,
+      message: error instanceof Error ? error.message : String(error),
+      stage,
+    });
+    throw new Error("BuildSimple returned an invalid costing response.");
+  }
 }
 
 function parseEvidenceCheck(value: unknown) {
@@ -189,14 +210,32 @@ export async function createEvidenceCheckedEstimate(
     throw new Error("Azure Identity returned no access token.");
   }
 
-  const evidenceResponse = await requestJson(
-    accessToken.token,
-    "Review the client's brief, answers, image observations, and calibrated dimensions before pricing. Identify material contradictions, missing scope information, or visual limitations. Every supplied image must already have a known reference dimension. Set pricingMode to project-specific or public-reference. Set canEstimate to false only when an honest price or useful broad budget range cannot be formed without more information. When false, provide a short reason and 1-6 nextSteps telling the homeowner exactly what to add or arrange, such as floor dimensions, clear photos, a measured plan, structural information, service locations, design detail, finish specification, or professional inspection. Return exactly pricingMode, canEstimate, reason, nextSteps, and findings with 1-10 strings. When canEstimate is true, reason may be an empty string and nextSteps an empty array.",
-    evidence,
-    700,
-    "evidence",
+  const modelEvidence = {
+    ...evidence,
+    projectSpaces: describeProjectSpaces(evidence.projectSpaces),
+  };
+  const evidencePrompt =
+    "Review the client's brief, answers, image observations, calibrated dimensions, and projectSpaces before pricing. projectSpaces lists each room or area with client-measured length, width, and height in metres, calculated floor area, gross wall area before openings, volume, and fixture counts such as sockets, lights, switches, radiators, windows, and doors. Identify material contradictions, missing scope information, or visual limitations. Every supplied image must already have a known reference dimension and at least one measured item. Set pricingMode to project-specific or public-reference. Set canEstimate to false only when an honest price or useful broad budget range cannot be formed without more information. When false, provide a short reason and 1-6 nextSteps telling the homeowner exactly what to add or arrange, such as floor dimensions, clear photos, a measured plan, structural information, service locations, design detail, finish specification, or professional inspection. Return exactly pricingMode, canEstimate, reason, nextSteps, and findings with 1-10 strings. When canEstimate is true, reason may be an empty string and nextSteps an empty array.";
+  let evidenceCheck = parseEvidenceCheck(
+    await requestJson(
+      accessToken.token,
+      evidencePrompt,
+      modelEvidence,
+      700,
+      "evidence",
+    ),
   );
-  const evidenceCheck = parseEvidenceCheck(evidenceResponse);
+  if (!evidenceCheck) {
+    evidenceCheck = parseEvidenceCheck(
+      await requestJson(
+        accessToken.token,
+        `${evidencePrompt}\nThe previous response did not match the required shape. Regenerate it with every required field and no additional fields.`,
+        modelEvidence,
+        700,
+        "evidence",
+      ),
+    );
+  }
   if (!evidenceCheck) {
     throw new Error("BuildSimple returned an invalid evidence check.");
   }
@@ -208,24 +247,42 @@ export async function createEvidenceCheckedEstimate(
     };
   }
 
-  const estimateResponse = await requestJson(
+  const estimatePrompt =
+    "Create an early UK home project estimate after considering the supplied evidence check. Use only matching verifiedRates for rate evidence; never use draft rates or invent a rate source. If verifiedRates are unavailable, use conservative generic public-reference guidance and set pricingMode to public-reference with low confidence. Break the job into a detailed task list and provide each task labour duration in days rounded to the nearest 0.1 day, never below 0.1. Identify material requirements, calculate quantities from projectSpaces floor, wall, and volume figures and supplied calibrated dimensions where possible, price electrical, heating, joinery, and sanitaryware work from the projectSpaces fixture counts, state unit and rounded whole purchasable order quantity. Separate every work-package item into costType labour, materials, or other. Return exactly one field estimate with basis, regionAdjustment exactly Not displayed, pricingMode, pricingConfidence, items (3 to 20 with category, description, costType, low, high GBP excluding VAT), tasks (1 to 50 with description and labourDays), materials (0 to 100 with name, quantity, unit, orderQuantity), pricingSourceRecordIds (0 to 20 IDs actually used from verifiedRates), contingencyPercent, vatRate, and assumptions. For public-reference mode clearly label generic public-reference guidance and never invent a source citation. Include relevant design and council fees, preparation, main work, services, finishes, outside work, waste, and site running costs without double counting. Never present the result as a quotation.";
+  const estimateInput = {
+    ...modelEvidence,
+    evidenceCheck: evidenceCheck.findings,
+    pricingMode: evidenceCheck.pricingMode,
+    verifiedRates,
+  };
+  let estimateResponse = await requestJson(
     accessToken.token,
-    "Create an early UK home project estimate after considering the supplied evidence check. Use only matching verifiedRates for rate evidence; never use draft rates or invent a rate source. If verifiedRates are unavailable, use conservative generic public-reference guidance and set pricingMode to public-reference with low confidence. Break the job into a detailed task list and provide each task labour duration in days rounded to the nearest 0.1 day, never below 0.1. Identify material requirements, calculate quantities from supplied calibrated dimensions where possible, state unit and rounded whole purchasable order quantity. Separate every work-package item into costType labour, materials, or other. Return exactly one field estimate with basis, regionAdjustment exactly Not displayed, pricingMode, pricingConfidence, items (3 to 20 with category, description, costType, low, high GBP excluding VAT), tasks (1 to 50 with description and labourDays), materials (0 to 100 with name, quantity, unit, orderQuantity), pricingSourceRecordIds (0 to 20 IDs actually used from verifiedRates), contingencyPercent, vatRate, and assumptions. For public-reference mode clearly label generic public-reference guidance and never invent a source citation. Include relevant design and council fees, preparation, main work, services, finishes, outside work, waste, and site running costs without double counting. Never present the result as a quotation.",
-    {
-      ...evidence,
-      evidenceCheck: evidenceCheck.findings,
-      pricingMode: evidenceCheck.pricingMode,
-      verifiedRates,
-    },
+    estimatePrompt,
+    estimateInput,
     3_500,
     "estimate",
   );
-  const estimate =
+  let estimate =
     estimateResponse && typeof estimateResponse === "object"
       ? parseCostEstimate(
           (estimateResponse as Record<string, unknown>).estimate,
         )
       : null;
+  if (!estimate) {
+    estimateResponse = await requestJson(
+      accessToken.token,
+      `${estimatePrompt}\nThe previous response did not pass validation. Regenerate the complete estimate with every required field, valid numeric ranges, and no additional top-level fields.`,
+      estimateInput,
+      3_500,
+      "estimate",
+    );
+    estimate =
+      estimateResponse && typeof estimateResponse === "object"
+        ? parseCostEstimate(
+            (estimateResponse as Record<string, unknown>).estimate,
+          )
+        : null;
+  }
   if (!estimate) {
     const rawEstimate =
       estimateResponse && typeof estimateResponse === "object"

@@ -137,10 +137,12 @@ export default function ProjectDashboard() {
       </section>
 
       {session.role === "platformAdministrator" ? (
-        <>
-          <AccountList />
-          <CostRecordImporter />
-        </>
+        <AccountList />
+      ) : null}
+
+      {session.role === "builder" ||
+      session.role === "platformAdministrator" ? (
+        <CostRecordImporter />
       ) : null}
 
       <SavedProjectReports refreshKey={0} />
