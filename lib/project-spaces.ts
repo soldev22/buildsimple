@@ -115,6 +115,29 @@ export function totalFloorAreaM2(spaces: ProjectSpace[]) {
   );
 }
 
+export const maximumFloorAreaM2 = 100_000;
+
+// Returns null when absent and undefined when the supplied value is invalid.
+export function parseFloorAreaM2(value: unknown): number | null | undefined {
+  if (value === null || typeof value === "undefined") {
+    return null;
+  }
+  return typeof value === "number" &&
+    Number.isFinite(value) &&
+    value > 0 &&
+    value <= maximumFloorAreaM2
+    ? value
+    : undefined;
+}
+
+// A client-entered total takes precedence over the area calculated from spaces.
+export function resolveProjectFloorAreaM2(
+  manualFloorAreaM2: number | null,
+  spaces: ProjectSpace[],
+) {
+  return manualFloorAreaM2 ?? totalFloorAreaM2(spaces);
+}
+
 export function fixtureSummary(fixtures: SpaceFixtures) {
   return fixtureFields
     .filter(({ key }) => fixtures[key] > 0)

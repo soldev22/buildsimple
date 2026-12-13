@@ -24,8 +24,9 @@ import {
 import sharp from "sharp";
 import { annotateReportImage } from "@/lib/server/photo-annotation";
 import {
+  parseFloorAreaM2,
   parseProjectSpaces,
-  totalFloorAreaM2,
+  resolveProjectFloorAreaM2,
   type ProjectSpace,
 } from "@/lib/project-spaces";
 
@@ -73,6 +74,7 @@ type Enquiry = {
   addressLine: string;
   townOrCity: string;
   postcode: string;
+  manualFloorAreaM2: number | null;
   projectFloorAreaM2: number | null;
   projectSpaces: ProjectSpace[];
   additionalInformation: string;
@@ -124,16 +126,11 @@ function parseEnquiry(value: unknown): Enquiry | null {
   const assessment = candidate.assessment as Record<string, unknown> | undefined;
   const estimate = parseCostEstimate(assessment?.estimate);
   const projectSpaces = parseProjectSpaces(candidate.projectSpaces);
-  const projectFloorAreaM2 =
-    projectSpaces && projectSpaces.length > 0
-      ? totalFloorAreaM2(projectSpaces)
-      : candidate.projectFloorAreaM2 === null ||
-          typeof candidate.projectFloorAreaM2 === "undefined"
-        ? null
-        : candidate.projectFloorAreaM2;
+  const manualFloorAreaM2 = parseFloorAreaM2(candidate.manualFloorAreaM2);
 
   if (
     !projectSpaces ||
+    typeof manualFloorAreaM2 === "undefined" ||
     !isText(candidate.projectType) ||
     !isText(candidate.budget) ||
     !isText(candidate.timeline) ||
@@ -146,11 +143,6 @@ function parseEnquiry(value: unknown): Enquiry | null {
     !isText(candidate.addressLine, 200) ||
     !isText(candidate.townOrCity, 120) ||
     !isText(candidate.postcode, 20) ||
-    (projectFloorAreaM2 !== null &&
-      (typeof projectFloorAreaM2 !== "number" ||
-        !Number.isFinite(projectFloorAreaM2) ||
-        projectFloorAreaM2 <= 0 ||
-        projectFloorAreaM2 > 100_000)) ||
     typeof candidate.additionalInformation !== "string" ||
     candidate.additionalInformation.length > 4_000 ||
     (candidate.imageDecision !== "none" &&
@@ -254,7 +246,11 @@ function parseEnquiry(value: unknown): Enquiry | null {
     addressLine: candidate.addressLine.trim(),
     townOrCity: candidate.townOrCity.trim(),
     postcode: candidate.postcode.trim().toUpperCase(),
-    projectFloorAreaM2,
+    manualFloorAreaM2,
+    projectFloorAreaM2: resolveProjectFloorAreaM2(
+      manualFloorAreaM2,
+      projectSpaces,
+    ),
     projectSpaces,
     additionalInformation: candidate.additionalInformation.trim(),
     imageDecision: candidate.imageDecision,

@@ -18,9 +18,10 @@ import EmbeddedPhotoDimensioner from "./embedded-photo-dimensioner";
 import ProjectSpacesEditor, {
   draftsToSpaces,
   newSpaceDraft,
+  parseManualFloorAreaDraft,
   type SpaceDraft,
 } from "./project-spaces-editor";
-import { totalFloorAreaM2 } from "@/lib/project-spaces";
+import { resolveProjectFloorAreaM2 } from "@/lib/project-spaces";
 
 type ProjectStep = {
   key:
@@ -222,9 +223,11 @@ export default function ProjectConversation() {
     Record<string, string>
   >({});
   const [additionalInformation, setAdditionalInformation] = useState("");
+  // A fixed id keeps prerendering deterministic; later drafts use random ids.
   const [spaceDrafts, setSpaceDrafts] = useState<SpaceDraft[]>(() => [
-    newSpaceDraft(),
+    newSpaceDraft("", "initial-space"),
   ]);
+  const [manualFloorArea, setManualFloorArea] = useState("");
   const [spacesStatus, setSpacesStatus] = useState<"pending" | "done">(
     "pending",
   );
@@ -403,6 +406,7 @@ export default function ProjectConversation() {
     setCurrentFollowUpAnswers({});
     setAdditionalInformation("");
     setSpaceDrafts([newSpaceDraft()]);
+    setManualFloorArea("");
     setSpacesStatus("pending");
     setSpacesError("");
     setIsConfirmed(false);
@@ -583,6 +587,11 @@ export default function ProjectConversation() {
   }
 
   function continueFromSpaces(skip = false) {
+    const manualArea = parseManualFloorAreaDraft(manualFloorArea);
+    if (manualArea.error) {
+      setSpacesError(manualArea.error);
+      return;
+    }
     if (skip) {
       setSpaceDrafts([]);
       setSpacesError("");
@@ -594,9 +603,9 @@ export default function ProjectConversation() {
       setSpacesError(error);
       return;
     }
-    if (spaces.length === 0) {
+    if (spaces.length === 0 && manualArea.value === null) {
       setSpacesError(
-        "Add at least one space, or choose to skip measurements for now.",
+        "Add at least one space or a total floor area, or choose to skip measurements for now.",
       );
       return;
     }
@@ -624,6 +633,11 @@ export default function ProjectConversation() {
             value={spaceDrafts}
             onChange={(drafts) => {
               setSpaceDrafts(drafts);
+              setSpacesError("");
+            }}
+            manualFloorArea={manualFloorArea}
+            onManualFloorAreaChange={(value) => {
+              setManualFloorArea(value);
               setSpacesError("");
             }}
           />
@@ -1007,8 +1021,9 @@ export default function ProjectConversation() {
     }
     const { spaces: projectSpaces, error: spaceError } =
       draftsToSpaces(spaceDrafts);
-    if (spaceError) {
-      setSpacesError(spaceError);
+    const manualArea = parseManualFloorAreaDraft(manualFloorArea);
+    if (spaceError || manualArea.error) {
+      setSpacesError(spaceError || manualArea.error);
       setSpacesStatus("pending");
       return;
     }
@@ -1068,6 +1083,7 @@ export default function ProjectConversation() {
           townOrCity: answers.townOrCity,
           postcode: answers.postcode,
           projectSpaces,
+          manualFloorAreaM2: manualArea.value,
           additionalInformation,
           followUpAnswers,
           assessment,
@@ -1491,14 +1507,25 @@ export default function ProjectConversation() {
                           <p className="text-sm font-semibold text-slate-900">
                             {(() => {
                               const { spaces } = draftsToSpaces(spaceDrafts);
-                              const total = totalFloorAreaM2(spaces);
+                              const manual =
+                                parseManualFloorAreaDraft(manualFloorArea).value;
+                              const total = resolveProjectFloorAreaM2(
+                                manual,
+                                spaces,
+                              );
+                              const spaceLabel =
+                                spaces.length === 0
+                                  ? "No space measurements"
+                                  : `${spaces.length} ${
+                                      spaces.length === 1 ? "space" : "spaces"
+                                    } measured`;
                               return total === null
-                                ? "No space measurements"
-                                : `${spaces.length} ${
-                                    spaces.length === 1 ? "space" : "spaces"
-                                  } measured • ${total.toLocaleString("en-GB", {
+                                ? spaceLabel
+                                : `${spaceLabel} • ${total.toLocaleString("en-GB", {
                                     maximumFractionDigits: 2,
-                                  })} m² total floor area`;
+                                  })} m² total floor area${
+                                    manual !== null ? " (entered manually)" : ""
+                                  }`;
                             })()}
                           </p>
                           <p className="mt-1 text-xs text-slate-500">

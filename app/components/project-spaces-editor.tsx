@@ -3,6 +3,7 @@
 import {
   fixtureFields,
   maximumProjectSpaces,
+  parseFloorAreaM2,
   parseProjectSpaces,
   spaceMetrics,
   totalFloorAreaM2,
@@ -25,9 +26,12 @@ function emptyFixtureDrafts() {
   ) as Record<FixtureKey, string>;
 }
 
-export function newSpaceDraft(name = ""): SpaceDraft {
+export function newSpaceDraft(
+  name = "",
+  id: string = crypto.randomUUID(),
+): SpaceDraft {
   return {
-    id: crypto.randomUUID(),
+    id,
     name,
     lengthM: "",
     widthM: "",
@@ -105,9 +109,13 @@ const inputClass =
 export default function ProjectSpacesEditor({
   value,
   onChange,
+  manualFloorArea,
+  onManualFloorAreaChange,
 }: {
   value: SpaceDraft[];
   onChange: (drafts: SpaceDraft[]) => void;
+  manualFloorArea: string;
+  onManualFloorAreaChange: (value: string) => void;
 }) {
   const update = (id: string, change: Partial<SpaceDraft>) =>
     onChange(
@@ -264,13 +272,50 @@ export default function ProjectSpacesEditor({
       ) : null}
 
       <p className="text-sm font-semibold text-slate-900">
-        Total floor area:{" "}
+        Calculated floor area:{" "}
         {total !== null
           ? `${formatNumber(total)} m² across ${validTotals.length} ${
               validTotals.length === 1 ? "space" : "spaces"
             }`
           : "not yet calculated"}
       </p>
+      <label className="block rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm font-medium text-slate-800">
+        Total project floor area (m²) — optional manual entry
+        <input
+          type="number"
+          inputMode="decimal"
+          min="0.1"
+          max="100000"
+          step="0.1"
+          value={manualFloorArea}
+          onChange={(event) => onManualFloorAreaChange(event.target.value)}
+          placeholder={
+            total !== null ? `Leave blank to use ${formatNumber(total)}` : "For example 18.5"
+          }
+          className={inputClass}
+        />
+        <span className="mt-2 block text-xs font-normal leading-5 text-slate-500">
+          Leave blank to use the calculated total. Enter a figure if you already
+          know the overall floor area, for example from drawings. It will be used
+          for the report&rsquo;s total floor area and cost per m².
+        </span>
+      </label>
     </div>
   );
+}
+
+export function parseManualFloorAreaDraft(
+  draft: string,
+): { value: number | null; error: string } {
+  if (!draft.trim()) {
+    return { value: null, error: "" };
+  }
+  const value = parseFloorAreaM2(Number(draft));
+  return typeof value === "number"
+    ? { value, error: "" }
+    : {
+        value: null,
+        error:
+          "Total project floor area must be a number greater than 0 and no more than 100,000 m², or left blank.",
+      };
 }

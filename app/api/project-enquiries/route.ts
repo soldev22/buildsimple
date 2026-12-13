@@ -33,8 +33,9 @@ import {
 } from "@/lib/project-pricing";
 import { annotateReportImage } from "@/lib/server/photo-annotation";
 import {
+  parseFloorAreaM2,
   parseProjectSpaces,
-  totalFloorAreaM2,
+  resolveProjectFloorAreaM2,
   type ProjectSpace,
 } from "@/lib/project-spaces";
 export { POST } from "../send-enquiry/route";
@@ -85,6 +86,7 @@ type ProjectData = {
   addressLine: string;
   townOrCity: string;
   postcode: string;
+  manualFloorAreaM2: number | null;
   projectFloorAreaM2: number | null;
   projectSpaces: ProjectSpace[];
   additionalInformation: string;
@@ -137,20 +139,18 @@ function parseProjectData(
   const townOrCity = text(candidate.townOrCity, 120) ?? "Not provided";
   const postcode = text(candidate.postcode, 20) ?? "Not provided";
   const projectSpaces = parseProjectSpaces(candidate.projectSpaces);
-  const legacyFloorAreaM2 =
-    candidate.projectFloorAreaM2 === null ||
-    typeof candidate.projectFloorAreaM2 === "undefined"
-      ? null
-      : typeof candidate.projectFloorAreaM2 === "number" &&
-          Number.isFinite(candidate.projectFloorAreaM2) &&
-          candidate.projectFloorAreaM2 > 0 &&
-          candidate.projectFloorAreaM2 <= 100_000
-        ? candidate.projectFloorAreaM2
-        : undefined;
+  // Projects saved before manualFloorAreaM2 existed stored a hand-entered
+  // total in projectFloorAreaM2 only when they had no measured spaces.
+  const manualFloorAreaM2 =
+    "manualFloorAreaM2" in candidate
+      ? parseFloorAreaM2(candidate.manualFloorAreaM2)
+      : projectSpaces && projectSpaces.length > 0
+        ? null
+        : parseFloorAreaM2(candidate.projectFloorAreaM2);
   const projectFloorAreaM2 =
-    projectSpaces && projectSpaces.length > 0
-      ? totalFloorAreaM2(projectSpaces)
-      : legacyFloorAreaM2;
+    projectSpaces && typeof manualFloorAreaM2 !== "undefined"
+      ? resolveProjectFloorAreaM2(manualFloorAreaM2, projectSpaces)
+      : undefined;
   const additionalInformation =
     typeof candidate.additionalInformation === "string" &&
     candidate.additionalInformation.length <= 4_000
@@ -303,6 +303,7 @@ function parseProjectData(
     addressLine,
     townOrCity,
     postcode,
+    manualFloorAreaM2: manualFloorAreaM2 ?? null,
     projectFloorAreaM2,
     projectSpaces,
     additionalInformation,

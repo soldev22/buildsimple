@@ -58,6 +58,23 @@ User` role on the Foundry account, plus `Storage Blob Data Contributor` and
 `Storage Table Data Contributor` on the storage account. The developer also
 needs `Cosmos DB Built-in Data Contributor` scoped to the BuildSimple database.
 
+## Reviewer links
+
+An expiring reviewer link lets an external or automated reviewer walk through
+the full project flow without Entra sign-in. Set `REVIEW_LINK_SECRET` (at least
+32 random characters) in the environment, then generate a link valid for up to
+30 days:
+
+```powershell
+$env:REVIEW_LINK_SECRET = "<same value as the deployment>"
+node scripts/create-review-link.mjs 7
+```
+
+Opening the link sets an HTTP-only cookie and signs the visitor in as an
+isolated `client` whose projects belong only to that link. Reviewers cannot see
+other customers' projects, the account list, or cost-record imports. Rotating
+or removing `REVIEW_LINK_SECRET` revokes every outstanding link.
+
 Open [http://localhost:3000](http://localhost:3000).
 
 ## Authenticated project planning and photo dimensions
@@ -73,8 +90,10 @@ After the assessment, a **Measurements and fixtures** step asks the client to
 add each room or area with its length × width × height in metres, plus fixture
 counts (sockets, light fittings, switches, radiators, windows, doors, extractor
 fans, alarms, data points and sanitaryware). BuildSimple calculates each
-space's floor area, gross wall area and volume, and the total floor area
-replaces the former manual field. Measurements can be skipped, but at least one
+space's floor area, gross wall area and volume, and totals the floor area. The
+client can optionally enter a manual total floor area, which overrides the
+calculated total for the report front page and cost per m². Measurements can be
+skipped, but at least one
 measured space is required before a cost estimate is generated. Spaces and
 fixtures are passed to the evidence check and estimate, shown in report section
 02, and editable from the dashboard.

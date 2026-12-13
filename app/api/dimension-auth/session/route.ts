@@ -3,6 +3,7 @@ import {
   requireDimensionSession,
 } from "@/lib/server/dimension-auth";
 import { deleteDimensionSession } from "@/lib/server/dimension-store";
+import { reviewAccessCookie } from "@/lib/review-access-token";
 import { cookies } from "next/headers";
 
 export async function GET() {
@@ -20,5 +21,6 @@ export async function DELETE(request: Request) {
     await deleteDimensionSession(token);
   }
   cookieStore.delete(dimensionSessionCookie);
+  cookieStore.delete(reviewAccessCookie);
   return Response.json({ signedOut: true });
 }

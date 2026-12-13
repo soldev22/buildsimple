@@ -18,11 +18,12 @@ import PhotoDimensioner, {
 } from "./photo-dimensioner";
 import ProjectSpacesEditor, {
   draftsToSpaces,
+  parseManualFloorAreaDraft,
   spacesToDrafts,
   type SpaceDraft,
 } from "./project-spaces-editor";
 import {
-  totalFloorAreaM2,
+  resolveProjectFloorAreaM2,
   type ProjectSpace,
 } from "@/lib/project-spaces";
 
@@ -59,6 +60,7 @@ type ProjectData = {
   addressLine: string;
   townOrCity: string;
   postcode: string;
+  manualFloorAreaM2?: number | null;
   projectFloorAreaM2: number | null;
   projectSpaces?: ProjectSpace[];
   additionalInformation: string;
@@ -167,6 +169,7 @@ export default function SavedProjectReports({
   const [isChallengingCost, setIsChallengingCost] = useState(false);
   const [activeEditSection, setActiveEditSection] = useState<1 | 2 | 3 | 4>(1);
   const [spaceDrafts, setSpaceDrafts] = useState<SpaceDraft[]>([]);
+  const [manualFloorArea, setManualFloorArea] = useState("");
   const previewUrls = useRef(new Set<string>());
   const dimensionerRef = useRef<PhotoDimensionerHandle>(null);
 
@@ -278,6 +281,11 @@ export default function SavedProjectReports({
       });
       setIncludeCostEstimate(Boolean(project.data.assessment.estimate));
       setSpaceDrafts(spacesToDrafts(project.data.projectSpaces ?? []));
+      setManualFloorArea(
+        project.data.manualFloorAreaM2 != null
+          ? String(project.data.manualFloorAreaM2)
+          : "",
+      );
       setCostChallengeQuestion("");
       setCostChallengeError("");
       setActiveEditSection(section);
@@ -440,8 +448,9 @@ export default function SavedProjectReports({
     }
     const { spaces: projectSpaces, error: spaceError } =
       draftsToSpaces(spaceDrafts);
-    if (spaceError) {
-      setError(spaceError);
+    const manualArea = parseManualFloorAreaDraft(manualFloorArea);
+    if (spaceError || manualArea.error) {
+      setError(spaceError || manualArea.error);
       setActiveEditSection(1);
       return;
     }
@@ -456,12 +465,11 @@ export default function SavedProjectReports({
       setActiveEditSection(1);
       return;
     }
-    const projectFloorAreaM2 =
-      projectSpaces.length > 0
-        ? totalFloorAreaM2(projectSpaces)
-        : editingProject.data.projectSpaces?.length
-          ? null
-          : editingProject.data.projectFloorAreaM2;
+    const manualFloorAreaM2 = manualArea.value;
+    const projectFloorAreaM2 = resolveProjectFloorAreaM2(
+      manualFloorAreaM2,
+      projectSpaces,
+    );
     setIsSaving(true);
     setError("");
     setMessage("");
@@ -556,6 +564,7 @@ export default function SavedProjectReports({
             ...editingProject.data,
             measurementEvidence,
             projectSpaces,
+            manualFloorAreaM2,
             projectFloorAreaM2,
             imageDecision:
               editingProject.data.photos.length + uploadedPhotos.length > 0
@@ -964,18 +973,12 @@ export default function SavedProjectReports({
             <p className="text-sm font-semibold text-slate-800">
               Measurements and fixtures
             </p>
-            {spaceDrafts.length === 0 &&
-            editingProject.data.projectFloorAreaM2 !== null ? (
-              <p className="mt-1 text-xs leading-5 text-slate-500">
-                This project currently has a manually entered floor area of{" "}
-                {editingProject.data.projectFloorAreaM2.toLocaleString("en-GB")}{" "}
-                m². Adding spaces will replace it with the calculated total.
-              </p>
-            ) : null}
             <div className="mt-2">
               <ProjectSpacesEditor
                 value={spaceDrafts}
                 onChange={setSpaceDrafts}
+                manualFloorArea={manualFloorArea}
+                onManualFloorAreaChange={setManualFloorArea}
               />
             </div>
           </div>
