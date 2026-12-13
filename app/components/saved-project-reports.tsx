@@ -3,16 +3,19 @@
 import Image from "next/image";
 import { ChangeEvent, useEffect, useRef, useState } from "react";
 import {
-  calculateEconomyTargetEstimate,
+  calculateMidpointEstimate,
   type CostEstimate,
 } from "@/lib/cost-estimate";
 import type {
   CostChallengeMessage,
   CostChallengeScenario,
 } from "@/lib/cost-challenge";
+import type { PhotoMeasurementEvidence } from "@/lib/project-pricing";
 import CostChallengeChat from "./cost-challenge-chat";
 import CostEstimateTable from "./cost-estimate-table";
-import PhotoDimensioner from "./photo-dimensioner";
+import PhotoDimensioner, {
+  type PhotoDimensionerHandle,
+} from "./photo-dimensioner";
 
 type SavedProject = {
   id: string;
@@ -55,8 +58,13 @@ type ProjectData = {
     recommendations: string[];
     estimate: CostEstimate | null;
     evidenceCheck: string[];
+    estimateNotice: {
+      reason: string;
+      nextSteps: string[];
+    } | null;
   };
   photos: ProjectPhoto[];
+  measurementEvidence: PhotoMeasurementEvidence[];
   costChallengeMessages: CostChallengeMessage[];
   confirmed: true;
 };
@@ -106,16 +114,16 @@ function pounds(value: number) {
   }).format(value);
 }
 
-function economyAmount(low: number, high: number) {
-  return Math.round(((low + high) / 2) * 0.75);
+function midpointAmount(low: number, high: number) {
+  return Math.round((low + high) / 2);
 }
 
 function scenarioDifference(
   scenario: CostChallengeScenario,
   estimate: CostEstimate,
 ) {
-  const current = calculateEconomyTargetEstimate(estimate).total;
-  const preview = calculateEconomyTargetEstimate(
+  const current = calculateMidpointEstimate(estimate).total;
+  const preview = calculateMidpointEstimate(
     scenario.scenarioEstimate,
   ).total;
   const difference = preview - current;
@@ -144,7 +152,9 @@ export default function SavedProjectReports({
   const [costChallengeQuestion, setCostChallengeQuestion] = useState("");
   const [costChallengeError, setCostChallengeError] = useState("");
   const [isChallengingCost, setIsChallengingCost] = useState(false);
+  const [activeEditSection, setActiveEditSection] = useState<1 | 2 | 3 | 4>(1);
   const previewUrls = useRef(new Set<string>());
+  const dimensionerRef = useRef<PhotoDimensionerHandle>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -251,6 +261,7 @@ export default function SavedProjectReports({
       setIncludeCostEstimate(Boolean(project.data.assessment.estimate));
       setCostChallengeQuestion("");
       setCostChallengeError("");
+      setActiveEditSection(1);
     } catch (openError) {
       setError(
         openError instanceof Error
@@ -415,6 +426,29 @@ export default function SavedProjectReports({
       const uploadedPhotos = await Promise.all(newPhotos.map(uploadPhoto));
       let estimate = editingProject.data.assessment.estimate;
       let evidenceCheck = editingProject.data.assessment.evidenceCheck;
+      let estimateNotice = editingProject.data.assessment.estimateNotice;
+      const currentMeasurementEvidence =
+        dimensionerRef.current?.getMeasurementEvidence() ?? [];
+      const measurementEvidence = [
+        ...editingProject.data.photos,
+        ...newPhotos,
+      ].map((photo) => {
+        const originalName =
+          "originalName" in photo ? photo.originalName : photo.file.name;
+        return (
+          currentMeasurementEvidence.find(
+            (evidence) => evidence.originalName === originalName,
+          ) ??
+          editingProject.data.measurementEvidence.find(
+            (evidence) => evidence.originalName === originalName,
+          ) ?? {
+            originalName,
+            hasReference: false,
+            referenceMm: null,
+            measurementCount: 0,
+          }
+        );
+      });
       if (includeCostEstimate && !estimate) {
         const estimateResponse = await fetch("/api/project-assessment", {
           method: "POST",
@@ -433,32 +467,40 @@ export default function SavedProjectReports({
             followUpAnswers: editingProject.data.followUpAnswers,
             photoEvidence: [
               ...editingProject.data.photos.map((photo) => ({
+                originalName: photo.originalName,
                 description: photo.description,
                 observation: photo.observation,
               })),
               ...newPhotos.map((photo) => ({
+                originalName: photo.file.name,
                 description: photo.description,
                 observation: photo.observation,
               })),
             ],
+            measurementEvidence,
           }),
         });
         const estimateResult = (await estimateResponse.json()) as {
           estimate?: CostEstimate;
           evidenceCheck?: string[];
+          estimateNotice?: {
+            reason: string;
+            nextSteps: string[];
+          } | null;
           error?: string;
         };
         if (
           !estimateResponse.ok ||
-          !estimateResult.estimate ||
-          !estimateResult.evidenceCheck
+          !estimateResult.evidenceCheck ||
+          (!estimateResult.estimate && !estimateResult.estimateNotice)
         ) {
           throw new Error(
             estimateResult.error ?? "The cost estimate could not be generated.",
           );
         }
-        estimate = estimateResult.estimate;
+        estimate = estimateResult.estimate ?? null;
         evidenceCheck = estimateResult.evidenceCheck;
+        estimateNotice = estimateResult.estimateNotice ?? null;
       }
 
       const response = await fetch("/api/project-enquiries", {
@@ -468,6 +510,7 @@ export default function SavedProjectReports({
           id: editingProject.id,
           data: {
             ...editingProject.data,
+            measurementEvidence,
             imageDecision:
               editingProject.data.photos.length + uploadedPhotos.length > 0
                 ? "included"
@@ -478,6 +521,9 @@ export default function SavedProjectReports({
               evidenceCheck: includeCostEstimate
                 ? evidenceCheck
                 : [],
+              estimateNotice: includeCostEstimate
+                ? estimateNotice
+                : null,
               risks: editingProject.data.assessment.risks
                 .map((item) => item.trim())
                 .filter(Boolean),
@@ -515,6 +561,15 @@ export default function SavedProjectReports({
       };
       if (!response.ok || !result.updated) {
         throw new Error(result.error ?? "The project could not be updated.");
+      }
+      try {
+        await dimensionerRef.current?.saveToProject(editingProject.id);
+      } catch (measurementError) {
+        throw new Error(
+          measurementError instanceof Error
+            ? `The report was updated, but its photo measurements were not saved: ${measurementError.message}`
+            : "The report was updated, but its photo measurements were not saved.",
+        );
       }
       clearNewPhotos();
       setEditingProject(null);
@@ -768,7 +823,46 @@ export default function SavedProjectReports({
             </button>
           </div>
 
-          <section className="mt-6 rounded-2xl border-2 border-blue-200 bg-white p-4 shadow-sm sm:p-6">
+          <div
+            className="mt-6 grid gap-2 sm:grid-cols-2 lg:grid-cols-4"
+            role="tablist"
+            aria-label="Report editing sections"
+          >
+            {(
+              [
+                [1, "Provided information"],
+                [2, "Assessment"],
+                [3, "Cost estimate"],
+                [4, "Challenge prices"],
+              ] as const
+            ).map(([section, label]) => (
+              <button
+                key={section}
+                type="button"
+                role="tab"
+                id={`edit-section-${section}-tab`}
+                aria-controls={`edit-section-${section}`}
+                aria-selected={activeEditSection === section}
+                onClick={() => setActiveEditSection(section)}
+                className={
+                  activeEditSection === section
+                    ? "min-h-12 rounded-xl bg-blue-700 px-4 py-3 text-left text-sm font-bold text-white shadow-sm"
+                    : "min-h-12 rounded-xl border border-blue-200 bg-white px-4 py-3 text-left text-sm font-semibold text-blue-800 transition hover:border-blue-500 hover:bg-blue-50"
+                }
+              >
+                <span className="mr-2 opacity-80">{section}.</span>
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <section
+            id="edit-section-1"
+            role="tabpanel"
+            aria-labelledby="edit-section-1-tab"
+            hidden={activeEditSection !== 1}
+            className="mt-4 rounded-2xl border-2 border-blue-200 bg-white p-4 shadow-sm sm:p-6"
+          >
             <div className="flex items-start gap-3">
               <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-blue-700 text-sm font-bold text-white">
                 1
@@ -881,7 +975,13 @@ export default function SavedProjectReports({
           </div>
           </section>
 
-          <section className="mt-6 rounded-2xl border-2 border-blue-200 bg-white p-4 shadow-sm sm:p-6">
+          <section
+            id="edit-section-2"
+            role="tabpanel"
+            aria-labelledby="edit-section-2-tab"
+            hidden={activeEditSection !== 2}
+            className="mt-4 rounded-2xl border-2 border-blue-200 bg-white p-4 shadow-sm sm:p-6"
+          >
             <div className="flex items-start gap-3">
               <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-blue-700 text-sm font-bold text-white">
                 2
@@ -948,7 +1048,13 @@ export default function SavedProjectReports({
             </div>
           </section>
 
-          <section className="mt-6 rounded-2xl border-2 border-blue-200 bg-white p-4 shadow-sm sm:p-6">
+          <section
+            id="edit-section-3"
+            role="tabpanel"
+            aria-labelledby="edit-section-3-tab"
+            hidden={activeEditSection !== 3}
+            className="mt-4 rounded-2xl border-2 border-blue-200 bg-white p-4 shadow-sm sm:p-6"
+          >
             <div className="flex items-start gap-3">
               <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-blue-700 text-sm font-bold text-white">
                 3
@@ -982,6 +1088,26 @@ export default function SavedProjectReports({
                 to create the report without pricing.
               </span>
             </label>
+            {editingProject.data.assessment.estimateNotice ? (
+              <div className="mt-4 rounded-xl border-2 border-amber-300 bg-amber-50 p-4 text-amber-950">
+                <h5 className="font-bold">
+                  More information is needed for a meaningful estimate
+                </h5>
+                <p className="mt-2 text-sm leading-6">
+                  {editingProject.data.assessment.estimateNotice.reason}
+                </p>
+                <p className="mt-3 text-sm font-semibold">
+                  Please provide the following:
+                </p>
+                <ul className="mt-2 space-y-1 text-sm leading-6">
+                  {editingProject.data.assessment.estimateNotice.nextSteps.map(
+                    (step) => (
+                      <li key={step}>• {step}</li>
+                    ),
+                  )}
+                </ul>
+              </div>
+            ) : null}
             {includeCostEstimate &&
             editingProject.data.assessment.estimate ? (
               <div className="mt-4">
@@ -1012,7 +1138,13 @@ export default function SavedProjectReports({
           </section>
 
           {editingProject.data.assessment.estimate ? (
-            <section className="mt-6 rounded-2xl border-2 border-blue-200 bg-white p-4 shadow-sm sm:p-6">
+            <section
+              id="edit-section-4"
+              role="tabpanel"
+              aria-labelledby="edit-section-4-tab"
+              hidden={activeEditSection !== 4}
+              className="mt-4 rounded-2xl border-2 border-blue-200 bg-white p-4 shadow-sm sm:p-6"
+            >
               <div className="flex items-start gap-3">
                 <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-blue-700 text-sm font-bold text-white">
                   4
@@ -1056,7 +1188,7 @@ export default function SavedProjectReports({
                                   </span>
                                   <strong className="mt-1 block text-slate-950">
                                     {pounds(
-                                      calculateEconomyTargetEstimate(
+                                      calculateMidpointEstimate(
                                         editingProject.data.assessment.estimate!,
                                       ).total,
                                     )}
@@ -1068,7 +1200,7 @@ export default function SavedProjectReports({
                                   </span>
                                   <strong className="mt-1 block text-slate-950">
                                     {pounds(
-                                      calculateEconomyTargetEstimate(
+                                      calculateMidpointEstimate(
                                         message.scenario.scenarioEstimate,
                                       ).total,
                                     )}
@@ -1092,14 +1224,14 @@ export default function SavedProjectReports({
                                     </p>
                                     <p className="mt-1 text-xs text-slate-600">
                                       {pounds(
-                                        economyAmount(
+                                        midpointAmount(
                                           adjustment.currentLow,
                                           adjustment.currentHigh,
                                         ),
                                       )}{" "}
                                       becomes{" "}
                                       {pounds(
-                                        economyAmount(
+                                        midpointAmount(
                                           adjustment.scenarioLow,
                                           adjustment.scenarioHigh,
                                         ),
@@ -1182,7 +1314,13 @@ export default function SavedProjectReports({
               </form>
             </section>
           ) : (
-            <section className="mt-6 rounded-2xl border-2 border-blue-200 bg-white p-4 shadow-sm sm:p-6">
+            <section
+              id="edit-section-4"
+              role="tabpanel"
+              aria-labelledby="edit-section-4-tab"
+              hidden={activeEditSection !== 4}
+              className="mt-4 rounded-2xl border-2 border-blue-200 bg-white p-4 shadow-sm sm:p-6"
+            >
               <div className="flex items-start gap-3">
                 <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-blue-700 text-sm font-bold text-white">
                   4
@@ -1200,7 +1338,10 @@ export default function SavedProjectReports({
             </section>
           )}
 
-          <section className="mt-6 rounded-2xl border border-slate-200 bg-slate-50 p-4 sm:p-6">
+          <section
+            hidden={activeEditSection !== 1}
+            className="mt-6 rounded-2xl border border-slate-200 bg-slate-50 p-4 sm:p-6"
+          >
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h4 className="font-bold text-slate-950">
@@ -1232,6 +1373,26 @@ export default function SavedProjectReports({
                     unoptimized
                     className="aspect-video w-full rounded-lg object-cover"
                   />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void dimensionerRef.current
+                        ?.openProjectPhoto(
+                          editingProject.id,
+                          photo.originalName,
+                        )
+                        .catch((measurementError) =>
+                          setError(
+                            measurementError instanceof Error
+                              ? measurementError.message
+                              : "That image could not be opened for scaling.",
+                          ),
+                        )
+                    }
+                    className="mt-3 text-sm font-semibold text-blue-700 underline decoration-blue-300 underline-offset-4 hover:text-blue-900"
+                  >
+                    Scale this image
+                  </button>
                   <label className="mt-3 block text-sm font-semibold text-slate-800">
                     Description
                     <textarea
@@ -1291,6 +1452,24 @@ export default function SavedProjectReports({
                     unoptimized
                     className="aspect-video w-full rounded-lg object-cover"
                   />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void dimensionerRef.current
+                        ?.addPhotoFile(photo.file)
+                        .then(() =>
+                          document
+                            .getElementById("photo-measurement-editor")
+                            ?.scrollIntoView({
+                              behavior: "smooth",
+                              block: "start",
+                            }),
+                        )
+                    }
+                    className="mt-3 text-sm font-semibold text-blue-700 underline decoration-blue-300 underline-offset-4 hover:text-blue-900"
+                  >
+                    Scale this image
+                  </button>
                   <label className="mt-3 block text-sm font-semibold text-slate-800">
                     Description
                     <textarea
@@ -1343,7 +1522,10 @@ export default function SavedProjectReports({
             </div>
           </section>
 
-          <details className="mt-6 border-t border-blue-200 pt-5">
+          <details
+            hidden={activeEditSection !== 1}
+            className="mt-6 border-t border-blue-200 pt-5"
+          >
             <summary className="cursor-pointer font-bold text-slate-950">
               Edit saved photo measurements
             </summary>
@@ -1352,7 +1534,7 @@ export default function SavedProjectReports({
               calibration or measurement lines, and save the changes.
             </p>
             <div className="mt-4">
-              <PhotoDimensioner />
+              <PhotoDimensioner ref={dimensionerRef} />
             </div>
           </details>
 

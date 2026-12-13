@@ -25,6 +25,10 @@ import {
   parseCostChallengeMessages,
   type CostChallengeMessage,
 } from "@/lib/cost-challenge";
+import {
+  validatePricingPhotoMeasurements,
+  type PhotoMeasurementEvidence,
+} from "@/lib/project-pricing";
 export { POST } from "../send-enquiry/route";
 
 const uuidPattern =
@@ -46,6 +50,10 @@ type Assessment = {
   recommendations: string[];
   estimate: CostEstimate | null;
   evidenceCheck: string[];
+  estimateNotice: {
+    reason: string;
+    nextSteps: string[];
+  } | null;
 };
 
 type StoredPhoto = {
@@ -73,6 +81,7 @@ type ProjectData = {
   followUpAnswers: FollowUpAnswer[];
   assessment: Assessment;
   photos: StoredPhoto[];
+  measurementEvidence: PhotoMeasurementEvidence[];
   costChallengeMessages: CostChallengeMessage[];
   confirmed: true;
 };
@@ -129,6 +138,21 @@ function parseProjectData(value: unknown): ProjectData | null {
     typeof assessmentValue?.evidenceCheck === "undefined"
       ? []
       : stringList(assessmentValue.evidenceCheck);
+  const noticeValue =
+    assessmentValue?.estimateNotice &&
+    typeof assessmentValue.estimateNotice === "object"
+      ? (assessmentValue.estimateNotice as Record<string, unknown>)
+      : null;
+  const noticeReason = text(noticeValue?.reason, 1_000);
+  const noticeSteps = noticeValue
+    ? stringList(noticeValue.nextSteps, 6)
+    : [];
+  const estimateNotice =
+    noticeValue === null
+      ? null
+      : noticeReason && noticeSteps
+        ? { reason: noticeReason, nextSteps: noticeSteps }
+        : null;
   const estimate =
     assessmentValue?.estimate === null ||
     typeof assessmentValue?.estimate === "undefined"
@@ -157,6 +181,7 @@ function parseProjectData(value: unknown): ProjectData | null {
     !risks ||
     !recommendations ||
     !evidenceCheck ||
+    (noticeValue !== null && !estimateNotice) ||
     !costChallengeMessages ||
     (assessmentValue?.estimate !== null &&
       typeof assessmentValue?.estimate !== "undefined" &&
@@ -217,6 +242,40 @@ function parseProjectData(value: unknown): ProjectData | null {
   ) {
     return null;
   }
+  const measurementEvidence: PhotoMeasurementEvidence[] = [];
+  if (Array.isArray(candidate.measurementEvidence)) {
+    for (const value of candidate.measurementEvidence) {
+      if (!value || typeof value !== "object") {
+        return null;
+      }
+      const item = value as Record<string, unknown>;
+      if (
+        typeof item.originalName !== "string" ||
+        typeof item.hasReference !== "boolean" ||
+        (typeof item.referenceMm !== "number" &&
+          item.referenceMm !== null) ||
+        typeof item.measurementCount !== "number" ||
+        !Number.isInteger(item.measurementCount)
+      ) {
+        return null;
+      }
+      measurementEvidence.push({
+        originalName: item.originalName,
+        hasReference: item.hasReference,
+        referenceMm: item.referenceMm,
+        measurementCount: item.measurementCount,
+      });
+    }
+  }
+  if (
+    estimate &&
+    validatePricingPhotoMeasurements(
+      measurementEvidence,
+      photos.map((photo) => photo.originalName),
+    )
+  ) {
+    return null;
+  }
 
   return {
     projectType,
@@ -239,9 +298,11 @@ function parseProjectData(value: unknown): ProjectData | null {
       recommendations,
       estimate,
       evidenceCheck,
+      estimateNotice,
     },
     imageDecision,
     photos,
+    measurementEvidence,
     costChallengeMessages,
     confirmed: true,
   };

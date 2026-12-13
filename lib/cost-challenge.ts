@@ -130,6 +130,12 @@ export function parseCostChallengeScenario(
     contingencyPercent: baseline.contingencyPercent,
     vatRate: baseline.vatRate,
     assumptions,
+    pricingMode: baseline.pricingMode,
+    pricingConfidence: baseline.pricingConfidence,
+    tasks: baseline.tasks,
+    materials: baseline.materials,
+    pricingSourceRecordIds: baseline.pricingSourceRecordIds,
+    pricingSources: baseline.pricingSources,
   });
 
   return {

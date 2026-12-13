@@ -5,6 +5,10 @@ import {
 import { requireDimensionSession } from "@/lib/server/dimension-auth";
 import type { CostEstimate } from "@/lib/cost-estimate";
 import { createEvidenceCheckedEstimate } from "@/lib/server/project-costing";
+import {
+  validatePricingPhotoMeasurements,
+  type PhotoMeasurementEvidence,
+} from "@/lib/project-pricing";
 
 type ProjectBrief = {
   projectType: string;
@@ -41,7 +45,12 @@ type EstimateRequest = {
   mode: "estimate";
   brief: ProjectBrief;
   followUpAnswers: FollowUpAnswer[];
-  photoEvidence: { description: string; observation: string }[];
+  photoEvidence: {
+    originalName: string;
+    description: string;
+    observation: string;
+  }[];
+  measurementEvidence: PhotoMeasurementEvidence[];
 };
 
 type ProjectRequest = AssessmentRequest | EstimateRequest;
@@ -138,28 +147,46 @@ function parseProjectRequest(value: unknown): ProjectRequest | null {
     if (!Array.isArray(rawPhotoEvidence) || rawPhotoEvidence.length > 12) {
       return null;
     }
-    const photoEvidence: { description: string; observation: string }[] = [];
+    const photoEvidence: EstimateRequest["photoEvidence"] = [];
     for (const item of rawPhotoEvidence) {
       if (!item || typeof item !== "object") {
         return null;
       }
       const photo = item as Record<string, unknown>;
       if (
+        typeof photo.originalName !== "string" ||
         typeof photo.description !== "string" ||
         typeof photo.observation !== "string" ||
+        !photo.originalName.trim() ||
         !photo.description.trim() ||
         !photo.observation.trim() ||
+        photo.originalName.length > 255 ||
         photo.description.length > 2_000 ||
         photo.observation.length > 2_000
       ) {
         return null;
       }
       photoEvidence.push({
+        originalName: photo.originalName.trim(),
         description: photo.description.trim(),
         observation: photo.observation.trim(),
       });
     }
-    return { mode: "estimate", brief, followUpAnswers, photoEvidence };
+    const measurementError = validatePricingPhotoMeasurements(
+      candidate.measurementEvidence,
+      photoEvidence.map((photo) => photo.originalName),
+    );
+    if (measurementError) {
+      return null;
+    }
+    return {
+      mode: "estimate",
+      brief,
+      followUpAnswers,
+      photoEvidence,
+      measurementEvidence:
+        candidate.measurementEvidence as PhotoMeasurementEvidence[],
+    };
   }
 
   const round = candidate.round;
@@ -260,6 +287,8 @@ export async function POST(request: Request) {
           brief,
           followUpAnswers,
           photoEvidence: projectRequest.photoEvidence,
+          measurementEvidence: projectRequest.measurementEvidence,
+          tenantId: session.tenantId,
         }),
       );
     }

@@ -9,6 +9,7 @@ import {
   mapEntraRole,
 } from "@/lib/server/auth-claims";
 import { getDefaultTenantId } from "@/lib/server/cosmos";
+import { recordAccountSignIn } from "@/lib/server/account-store";
 
 export const { handlers, auth } = NextAuth({
   providers: [
@@ -29,13 +30,22 @@ export const { handlers, auth } = NextAuth({
   ],
   session: { strategy: "jwt" },
   callbacks: {
-    signIn({ profile }) {
-      return Boolean(
-        profile &&
-          getEntraSubject(profile) &&
-          getEntraEmail(profile) &&
-          getEntraTenantId(profile) === getExpectedEntraTenantId(),
-      );
+    async signIn({ profile }) {
+      if (
+        !profile ||
+        !getEntraSubject(profile) ||
+        !getEntraEmail(profile) ||
+        getEntraTenantId(profile) !== getExpectedEntraTenantId()
+      ) {
+        return false;
+      }
+      await recordAccountSignIn({
+        subject: getEntraSubject(profile),
+        email: getEntraEmail(profile),
+        displayName: typeof profile.name === "string" ? profile.name : null,
+        role: mapEntraRole(getEntraRoles(profile)),
+      });
+      return true;
     },
     jwt({ token, profile }) {
       if (profile) {

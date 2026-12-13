@@ -6,7 +6,7 @@ import {
   rgb,
 } from "pdf-lib";
 import {
-  calculateEconomyTargetEstimate,
+  calculateMidpointEstimate,
   type CostEstimate,
 } from "@/lib/cost-estimate";
 
@@ -39,6 +39,10 @@ type ReportEnquiry = {
     recommendations: string[];
     estimate: CostEstimate | null;
     evidenceCheck: string[];
+    estimateNotice: {
+      reason: string;
+      nextSteps: string[];
+    } | null;
   };
   photos: ReportPhoto[];
 };
@@ -487,9 +491,9 @@ export async function createEnquiryReport(enquiry: ReportEnquiry) {
 
   if (enquiry.assessment.estimate) {
     const estimate = enquiry.assessment.estimate;
-    const target = calculateEconomyTargetEstimate(estimate);
+    const midpoint = calculateMidpointEstimate(estimate);
     addPage();
-    heading("Economy target estimate", "07 / Cost plan");
+    heading("Initial project estimate", "07 / Cost plan");
     if (enquiry.assessment.evidenceCheck.length > 0) {
       card(
         "Evidence check before the estimate",
@@ -497,42 +501,97 @@ export async function createEnquiryReport(enquiry: ReportEnquiry) {
       );
     }
     card(
-      "Simple economy basis",
+      "Estimate basis",
       estimate.basis,
       { background: colors.paleBlue },
     );
-    target.items.forEach((item) => {
+    midpoint.items.forEach((item) => {
       card(
         item.category,
-        `${item.description}\nTarget cost ${pounds(item.target)}`,
+        `${item.description}\nEstimated cost ${pounds(item.amount)}`,
       );
     });
     metricPair(
       {
         label: "Work package subtotal",
-        value: pounds(target.subtotal),
+        value: pounds(midpoint.subtotal),
       },
       {
         label: `Contingency (${estimate.contingencyPercent}%)`,
-        value: pounds(target.contingency),
+        value: pounds(midpoint.contingency),
       },
     );
     metricPair(
       {
         label: `VAT (${estimate.vatRate}%)`,
-        value: pounds(target.vat),
+        value: pounds(midpoint.vat),
       },
       {
         label: "Estimated total",
-        value: pounds(target.total),
+        value: pounds(midpoint.total),
       },
     );
+    metricPair(
+      {
+        label: "Labour midpoint",
+        value: `${pounds(midpoint.labour)} / ${midpoint.labourDays.toFixed(1)} days`,
+      },
+      {
+        label: "Materials midpoint",
+        value: pounds(midpoint.materials),
+      },
+    );
+    if (estimate.tasks.length > 0) {
+      numberedList(
+        estimate.tasks.map(
+          (task) => `${task.description} (${task.labourDays.toFixed(1)} days)`,
+        ),
+        "success",
+      );
+    }
+    if (estimate.materials.length > 0) {
+      card(
+        "Material schedule",
+        estimate.materials
+          .map(
+            (material) =>
+              `${material.name}: ${material.quantity.toLocaleString("en-GB")} ${material.unit} calculated; order ${material.orderQuantity.toLocaleString("en-GB")} ${material.unit}`,
+          )
+          .join("\n"),
+      );
+    }
     card("Estimate assumptions", estimate.assumptions.join("\n"));
+    if (estimate.pricingMode === "public-reference") {
+      card(
+        "Estimate confidence",
+        "Generic public-reference guidance was used because the supplied evidence was not sufficient for a project-specific price.",
+        { accent: colors.risk, background: colors.riskSurface },
+      );
+    }
+    if (estimate.pricingSources.length > 0) {
+      card(
+        "Verified pricing sources",
+        estimate.pricingSources
+          .map(
+            (source) =>
+              `${source.sourceName}: ${source.sourceReference}; effective ${source.effectiveFrom}`,
+          )
+          .join("\n"),
+      );
+    }
     card(
       "Estimate status",
-      "This is an economy target calculated at 75 percent of the midpoint of the initial planning range. It is early guidance, not a quotation. Confirm the scope and price before committing to a budget.",
+      "Each displayed work-package amount is the midpoint of its initial planning range. This is early guidance, not a quotation. Confirm the scope and price before committing to a budget.",
       { accent: colors.muted },
     );
+  } else if (enquiry.assessment.estimateNotice) {
+    addPage();
+    heading("Estimate information required", "07 / Cost plan");
+    card("Why an estimate was not prepared", enquiry.assessment.estimateNotice.reason, {
+      accent: colors.risk,
+      background: colors.riskSurface,
+    });
+    numberedList(enquiry.assessment.estimateNotice.nextSteps, "risk");
   }
 
   heading("Risks to consider", "08 / Risk register");

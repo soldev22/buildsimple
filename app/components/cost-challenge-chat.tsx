@@ -3,7 +3,7 @@
 import { useState } from "react";
 import type { CostChallengeMessage } from "@/lib/cost-challenge";
 import {
-  calculateEconomyTargetEstimate,
+  calculateMidpointEstimate,
   type CostEstimate,
 } from "@/lib/cost-estimate";
 
@@ -22,8 +22,8 @@ function pounds(value: number) {
   }).format(value);
 }
 
-function economyAmount(low: number, high: number) {
-  return Math.round(((low + high) / 2) * 0.75);
+function midpointAmount(low: number, high: number) {
+  return Math.round((low + high) / 2);
 }
 
 function scenarioDifference(current: number, scenario: number) {
@@ -43,7 +43,7 @@ export default function CostChallengeChat({
   initialMessages,
   onMessagesChange,
 }: CostChallengeChatProps) {
-  const target = calculateEconomyTargetEstimate(estimate);
+  const midpoint = calculateMidpointEstimate(estimate);
   const [messages, setMessages] = useState(initialMessages);
   const [question, setQuestion] = useState("");
   const [error, setError] = useState("");
@@ -124,7 +124,7 @@ export default function CostChallengeChat({
                             Original total
                           </span>
                           <strong className="mt-1 block text-slate-950">
-                            {pounds(target.total)}
+                            {pounds(midpoint.total)}
                           </strong>
                         </div>
                         <div className="rounded-xl bg-white p-3">
@@ -133,7 +133,7 @@ export default function CostChallengeChat({
                           </span>
                           <strong className="mt-1 block text-slate-950">
                             {pounds(
-                              calculateEconomyTargetEstimate(
+                              calculateMidpointEstimate(
                                 message.scenario.scenarioEstimate,
                               ).total,
                             )}
@@ -142,8 +142,8 @@ export default function CostChallengeChat({
                       </div>
                       <p className="font-semibold text-blue-800">
                         {scenarioDifference(
-                          target.total,
-                          calculateEconomyTargetEstimate(
+                          midpoint.total,
+                          calculateMidpointEstimate(
                             message.scenario.scenarioEstimate,
                           ).total,
                         )}
@@ -159,14 +159,14 @@ export default function CostChallengeChat({
                             </p>
                             <p className="mt-1 text-xs text-slate-600">
                               {pounds(
-                                economyAmount(
+                                midpointAmount(
                                   adjustment.currentLow,
                                   adjustment.currentHigh,
                                 ),
                               )}{" "}
                               becomes{" "}
                               {pounds(
-                                economyAmount(
+                                midpointAmount(
                                   adjustment.scenarioLow,
                                   adjustment.scenarioHigh,
                                 ),

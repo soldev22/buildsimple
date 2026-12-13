@@ -2,7 +2,9 @@
 
 import { signIn as authSignIn, signOut as authSignOut } from "next-auth/react";
 import { useEffect, useState } from "react";
+import CostRecordImporter from "./cost-record-importer";
 import SavedProjectReports from "./saved-project-reports";
+import AccountList from "./account-list";
 
 type CloudSession = {
   email: string;
@@ -133,6 +135,13 @@ export default function ProjectDashboard() {
           Sign out
         </button>
       </section>
+
+      {session.role === "platformAdministrator" ? (
+        <>
+          <AccountList />
+          <CostRecordImporter />
+        </>
+      ) : null}
 
       <SavedProjectReports refreshKey={0} />
     </div>

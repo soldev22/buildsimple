@@ -16,6 +16,10 @@ import {
   type CostEstimate,
 } from "@/lib/cost-estimate";
 import { createEvidenceCheckedEstimate } from "@/lib/server/project-costing";
+import {
+  validatePricingPhotoMeasurements,
+  type PhotoMeasurementEvidence,
+} from "@/lib/project-pricing";
 import sharp from "sharp";
 
 type FollowUpAnswer = {
@@ -30,6 +34,10 @@ type ProjectAssessment = {
   recommendations: string[];
   estimate: CostEstimate | null;
   evidenceCheck: string[];
+  estimateNotice: {
+    reason: string;
+    nextSteps: string[];
+  } | null;
 };
 
 type PhotoReference = {
@@ -63,6 +71,7 @@ type Enquiry = {
   includeCostEstimate: boolean;
   imageDecision: "none" | "included";
   photos: PhotoReference[];
+  measurementEvidence: PhotoMeasurementEvidence[];
   confirmed: true;
 };
 
@@ -126,6 +135,7 @@ function parseEnquiry(value: unknown): Enquiry | null {
     !Array.isArray(candidate.followUpAnswers) ||
     candidate.followUpAnswers.length > 12 ||
     !Array.isArray(candidate.photos) ||
+    !Array.isArray(candidate.measurementEvidence) ||
     !assessment ||
     !isText(assessment.summary, 4_000) ||
     !isText(assessment.feasibility, 4_000) ||
@@ -140,6 +150,7 @@ function parseEnquiry(value: unknown): Enquiry | null {
 
   const followUpAnswers: FollowUpAnswer[] = [];
   const photos: PhotoReference[] = [];
+  const measurementEvidence: PhotoMeasurementEvidence[] = [];
 
   for (const item of candidate.followUpAnswers) {
     if (!item || typeof item !== "object") {
@@ -175,13 +186,30 @@ function parseEnquiry(value: unknown): Enquiry | null {
     ) {
       return null;
     }
-
     photos.push({
       blobName: photo.blobName,
       originalName: photo.originalName.trim(),
       contentType: photo.contentType,
       description: photo.description.trim(),
     });
+  }
+  if (candidate.includeCostEstimate) {
+    const measurementError = validatePricingPhotoMeasurements(
+      candidate.measurementEvidence,
+      photos.map((photo) => photo.originalName),
+    );
+    if (measurementError) {
+      return null;
+    }
+    for (const value of candidate.measurementEvidence) {
+      const item = value as Record<string, unknown>;
+      measurementEvidence.push({
+        originalName: item.originalName as string,
+        hasReference: true,
+        referenceMm: item.referenceMm as number,
+        measurementCount: item.measurementCount as number,
+      });
+    }
   }
   if (
     (candidate.imageDecision === "none" && photos.length > 0) ||
@@ -206,6 +234,7 @@ function parseEnquiry(value: unknown): Enquiry | null {
     imageDecision: candidate.imageDecision,
     followUpAnswers,
     photos,
+    measurementEvidence,
     assessment: {
       summary: assessment.summary.trim(),
       feasibility: assessment.feasibility.trim(),
@@ -213,6 +242,7 @@ function parseEnquiry(value: unknown): Enquiry | null {
       recommendations: assessment.recommendations.map((item) => item.trim()),
       estimate,
       evidenceCheck: [],
+      estimateNotice: null,
     },
     includeCostEstimate: candidate.includeCostEstimate,
     confirmed: true,
@@ -612,9 +642,12 @@ export async function POST(request: Request) {
         },
         followUpAnswers: enquiry.followUpAnswers,
         photoEvidence: completedEnquiry.photos.map((photo) => ({
+          originalName: photo.originalName,
           description: photo.description,
           observation: photo.observation,
         })),
+        measurementEvidence: enquiry.measurementEvidence,
+        tenantId: session.tenantId,
       });
       completedEnquiry = {
         ...completedEnquiry,
@@ -622,6 +655,7 @@ export async function POST(request: Request) {
           ...completedEnquiry.assessment,
           estimate: costing.estimate,
           evidenceCheck: costing.evidenceCheck,
+          estimateNotice: costing.estimateNotice,
         },
       };
     }
@@ -671,7 +705,8 @@ export async function POST(request: Request) {
     });
   } catch (error) {
     console.error("BuildSimple enquiry save failed.", {
-      error,
+      message: error instanceof Error ? error.message : String(error),
+      stack: error instanceof Error ? error.stack : undefined,
       stage: saveStage,
     });
     return Response.json(

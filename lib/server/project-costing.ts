@@ -3,6 +3,11 @@ import {
   type CostEstimate,
 } from "@/lib/cost-estimate";
 import {
+  validatePricingPhotoMeasurements,
+  type PhotoMeasurementEvidence,
+} from "@/lib/project-pricing";
+import { listVerifiedCostRecords } from "./cost-record-store";
+import {
   AZURE_AI_SCOPE,
   getAzureCredential,
 } from "@/lib/server/azure-credential";
@@ -18,12 +23,22 @@ type CostingEvidence = {
     requirements: string;
   };
   followUpAnswers: { question: string; answer: string }[];
-  photoEvidence: { description: string; observation: string }[];
+  photoEvidence: {
+    originalName: string;
+    description: string;
+    observation: string;
+  }[];
+  measurementEvidence: PhotoMeasurementEvidence[];
+  tenantId: string;
 };
 
 type CostingResult = {
   evidenceCheck: string[];
-  estimate: CostEstimate;
+  estimate: CostEstimate | null;
+  estimateNotice: {
+    reason: string;
+    nextSteps: string[];
+  } | null;
 };
 
 function configuredValue(name: string) {
@@ -39,6 +54,7 @@ async function requestJson(
   systemPrompt: string,
   content: unknown,
   maxCompletionTokens: number,
+  stage: "evidence" | "estimate",
 ) {
   const response = await fetch(
     `${configuredValue("AZURE_AI_ENDPOINT").replace(/\/$/, "")}/models/chat/completions?api-version=2024-05-01-preview`,
@@ -51,7 +67,10 @@ async function requestJson(
       body: JSON.stringify({
         model: configuredValue("AZURE_AI_MODEL_DEPLOYMENT"),
         messages: [
-          { role: "system", content: systemPrompt },
+          {
+            role: "system",
+            content: `${systemPrompt}\nReturn valid json only.`,
+          },
           { role: "user", content: JSON.stringify(content) },
         ],
         max_completion_tokens: maxCompletionTokens,
@@ -62,10 +81,12 @@ async function requestJson(
 
   if (!response.ok) {
     const result = (await response.json().catch(() => null)) as {
-      error?: { code?: string };
+      error?: { code?: string; message?: string };
     } | null;
     console.error("BuildSimple costing request failed.", {
+      stage,
       code: result?.error?.code,
+      message: result?.error?.message,
       status: response.status,
     });
     throw new Error("BuildSimple could not prepare the requested cost estimate.");
@@ -86,7 +107,12 @@ function parseEvidenceCheck(value: unknown) {
   if (!value || typeof value !== "object") {
     return null;
   }
-  const findings = (value as Record<string, unknown>).findings;
+  const candidate = value as Record<string, unknown>;
+  const findings = candidate.findings;
+  const pricingMode = candidate.pricingMode;
+  const canEstimate = candidate.canEstimate;
+  const reason = candidate.reason;
+  const nextSteps = candidate.nextSteps;
   if (
     !Array.isArray(findings) ||
     findings.length < 1 ||
@@ -100,12 +126,64 @@ function parseEvidenceCheck(value: unknown) {
   ) {
     return null;
   }
-  return findings.map((finding) => finding.trim());
+  if (
+    pricingMode !== "project-specific" &&
+    pricingMode !== "public-reference"
+  ) {
+    return null;
+  }
+  if (
+    typeof canEstimate !== "boolean" ||
+    (canEstimate === false &&
+      (typeof reason !== "string" ||
+        !reason.trim() ||
+        reason.length > 1_000 ||
+        !Array.isArray(nextSteps) ||
+        nextSteps.length < 1 ||
+        nextSteps.length > 6 ||
+        !nextSteps.every(
+          (step) =>
+            typeof step === "string" &&
+            step.trim().length > 0 &&
+            step.length <= 500,
+        )))
+  ) {
+    return null;
+  }
+  return {
+    findings: findings.map((finding) => finding.trim()),
+    pricingMode,
+    canEstimate,
+    estimateNotice: canEstimate
+      ? null
+      : {
+          reason: (reason as string).trim(),
+          nextSteps: (nextSteps as string[]).map((step) => step.trim()),
+        },
+  };
 }
 
 export async function createEvidenceCheckedEstimate(
   evidence: CostingEvidence,
 ): Promise<CostingResult> {
+  const measurementError = validatePricingPhotoMeasurements(
+    evidence.measurementEvidence,
+    evidence.photoEvidence.map((photo) => photo.originalName),
+  );
+  if (measurementError) {
+    throw new Error(measurementError);
+  }
+  let verifiedRates: Awaited<ReturnType<typeof listVerifiedCostRecords>> = [];
+  try {
+    verifiedRates = await listVerifiedCostRecords(
+      evidence.tenantId,
+      evidence.brief.projectType,
+    );
+  } catch (error) {
+    console.error("BuildSimple verified rate lookup unavailable; using public-reference guidance.", {
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
   const accessToken = await getAzureCredential().getToken(AZURE_AI_SCOPE);
   if (!accessToken) {
     throw new Error("Azure Identity returned no access token.");
@@ -113,20 +191,34 @@ export async function createEvidenceCheckedEstimate(
 
   const evidenceResponse = await requestJson(
     accessToken.token,
-    "Compare the client's project brief and follow-up answers with the supplied photo descriptions and cautious visual observations before any estimate is prepared. Identify only material contradictions, mismatches, or uncertainties that could affect scope or price. For example, flag a claimed absence of drainage only when a photo observation indicates visible drainage-related pipework. Do not treat a visible feature as proof of hidden construction or service routes. Return JSON with exactly one field, findings, containing 1-10 concise strings. If no material conflict is visible, return one string stating that no clear contradiction was identified and that unseen conditions still require verification.",
+    "Review the client's brief, answers, image observations, and calibrated dimensions before pricing. Identify material contradictions, missing scope information, or visual limitations. Every supplied image must already have a known reference dimension. Set pricingMode to project-specific or public-reference. Set canEstimate to false only when an honest price or useful broad budget range cannot be formed without more information. When false, provide a short reason and 1-6 nextSteps telling the homeowner exactly what to add or arrange, such as floor dimensions, clear photos, a measured plan, structural information, service locations, design detail, finish specification, or professional inspection. Return exactly pricingMode, canEstimate, reason, nextSteps, and findings with 1-10 strings. When canEstimate is true, reason may be an empty string and nextSteps an empty array.",
     evidence,
     700,
+    "evidence",
   );
   const evidenceCheck = parseEvidenceCheck(evidenceResponse);
   if (!evidenceCheck) {
     throw new Error("BuildSimple returned an invalid evidence check.");
   }
+  if (!evidenceCheck.canEstimate) {
+    return {
+      evidenceCheck: evidenceCheck.findings,
+      estimate: null,
+      estimateNotice: evidenceCheck.estimateNotice,
+    };
+  }
 
   const estimateResponse = await requestJson(
     accessToken.token,
-    "Create an early simple economy UK home project estimate after considering the supplied evidence check findings. Write descriptions and assumptions in plain English for a homeowner. Preserve every stated requirement and account for material uncertainties without assuming that visible features prove hidden conditions. Return JSON with exactly one field, estimate, containing: basis (plain English early planning guidance), regionAdjustment (use exactly the text Not displayed), items (3 to 20 relevant work packages with a plain English category, short description, and low and high numeric GBP amounts excluding VAT), contingencyPercent (numeric 0 to 30), vatRate (numeric 0 to 20), and assumptions (1 to 12 concise strings). Include relevant design and council fees, preparation work, main building work, services, finishes, outside work, waste, and site running costs without double counting. Never mention local or regional price variations and never present the result as a quotation.",
-    { ...evidence, evidenceCheck },
-    2_500,
+    "Create an early UK home project estimate after considering the supplied evidence check. Use only matching verifiedRates for rate evidence; never use draft rates or invent a rate source. If verifiedRates are unavailable, use conservative generic public-reference guidance and set pricingMode to public-reference with low confidence. Break the job into a detailed task list and provide each task labour duration in days rounded to the nearest 0.1 day, never below 0.1. Identify material requirements, calculate quantities from supplied calibrated dimensions where possible, state unit and rounded whole purchasable order quantity. Separate every work-package item into costType labour, materials, or other. Return exactly one field estimate with basis, regionAdjustment exactly Not displayed, pricingMode, pricingConfidence, items (3 to 20 with category, description, costType, low, high GBP excluding VAT), tasks (1 to 50 with description and labourDays), materials (0 to 100 with name, quantity, unit, orderQuantity), pricingSourceRecordIds (0 to 20 IDs actually used from verifiedRates), contingencyPercent, vatRate, and assumptions. For public-reference mode clearly label generic public-reference guidance and never invent a source citation. Include relevant design and council fees, preparation, main work, services, finishes, outside work, waste, and site running costs without double counting. Never present the result as a quotation.",
+    {
+      ...evidence,
+      evidenceCheck: evidenceCheck.findings,
+      pricingMode: evidenceCheck.pricingMode,
+      verifiedRates,
+    },
+    3_500,
+    "estimate",
   );
   const estimate =
     estimateResponse && typeof estimateResponse === "object"
@@ -135,8 +227,54 @@ export async function createEvidenceCheckedEstimate(
         )
       : null;
   if (!estimate) {
+    const rawEstimate =
+      estimateResponse && typeof estimateResponse === "object"
+        ? (estimateResponse as Record<string, unknown>).estimate
+        : null;
+    console.error("BuildSimple returned an invalid cost estimate.", {
+      topLevelKeys:
+        estimateResponse && typeof estimateResponse === "object"
+          ? Object.keys(estimateResponse as Record<string, unknown>)
+          : [],
+      estimateKeys:
+        rawEstimate && typeof rawEstimate === "object"
+          ? Object.keys(rawEstimate as Record<string, unknown>)
+          : [],
+    });
     throw new Error("BuildSimple returned an invalid cost estimate.");
   }
+  const verifiedRateIds = new Set(
+    verifiedRates.map((record) => record.recordId),
+  );
+  if (
+    estimate.pricingSourceRecordIds.some(
+      (recordId) => !verifiedRateIds.has(recordId),
+    )
+  ) {
+    throw new Error(
+      "BuildSimple returned a pricing source that was not in the verified cost library.",
+    );
+  }
+  estimate.pricingSources = verifiedRates
+    .filter((record) =>
+      estimate.pricingSourceRecordIds.includes(record.recordId),
+    )
+    .flatMap((record) =>
+      record.sourceName && record.sourceReference && record.effectiveFrom
+        ? [
+            {
+              recordId: record.recordId,
+              sourceName: record.sourceName,
+              sourceReference: record.sourceReference,
+              effectiveFrom: record.effectiveFrom,
+            },
+          ]
+        : [],
+    );
 
-  return { evidenceCheck, estimate };
+  return {
+    evidenceCheck: evidenceCheck.findings,
+    estimate,
+    estimateNotice: null,
+  };
 }

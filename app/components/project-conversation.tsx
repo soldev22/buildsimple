@@ -8,14 +8,13 @@ import {
   ChangeEvent,
   DragEvent,
   FormEvent,
+  useCallback,
   useEffect,
-  useMemo,
   useRef,
   useState,
 } from "react";
-import PhotoDimensioner, {
-  type PhotoDimensionerHandle,
-} from "./photo-dimensioner";
+import type { PhotoDimensionerHandle } from "./photo-dimensioner";
+import EmbeddedPhotoDimensioner from "./embedded-photo-dimensioner";
 
 type ProjectStep = {
   key:
@@ -222,15 +221,46 @@ export default function ProjectConversation() {
   >("pending");
   const [isDraggingPhotos, setIsDraggingPhotos] = useState(false);
   const [measurementSaveError, setMeasurementSaveError] = useState("");
-  const dimensionerRef = useRef<PhotoDimensionerHandle>(null);
+  const [scalingPhotoName, setScalingPhotoName] = useState<string | null>(null);
+  const [measurementEvidence, setMeasurementEvidence] = useState<
+    {
+      originalName: string;
+      hasReference: boolean;
+      referenceMm: number | null;
+      measurementCount: number;
+    }[]
+  >([]);
+  const [acceptedScaledPhotoNames, setAcceptedScaledPhotoNames] = useState<
+    string[]
+  >([]);
+  const dimensionerRefs = useRef(
+    new Map<string, PhotoDimensionerHandle>(),
+  );
+  const updateMeasurementEvidence = useCallback(
+    (
+      originalName: string,
+      evidence: {
+        originalName: string;
+        hasReference: boolean;
+        referenceMm: number | null;
+        measurementCount: number;
+      }[],
+    ) => {
+      setMeasurementEvidence((current) => {
+        const next = [
+          ...current.filter((item) => item.originalName !== originalName),
+          ...evidence,
+        ];
+        return JSON.stringify(next) === JSON.stringify(current)
+          ? current
+          : next;
+      });
+    },
+    [],
+  );
 
   const isComplete = currentStep === projectSteps.length;
   const activeStep = projectSteps[currentStep];
-  const measurementFiles = useMemo(
-    () => photos.map((photo) => photo.file),
-    [photos],
-  );
-
   useEffect(() => {
     async function loadSession() {
       try {
@@ -357,6 +387,9 @@ export default function ProjectConversation() {
     setImageDecision("pending");
     setIsDraggingPhotos(false);
     setMeasurementSaveError("");
+    setMeasurementEvidence([]);
+    setAcceptedScaledPhotoNames([]);
+    setScalingPhotoName(null);
     setCurrentStep(0);
   }
 
@@ -484,6 +517,9 @@ export default function ProjectConversation() {
     photos.forEach((photo) => URL.revokeObjectURL(photo.previewUrl));
     setPhotos([]);
     setPhotoError("");
+    setMeasurementEvidence([]);
+    setAcceptedScaledPhotoNames([]);
+    setScalingPhotoName(null);
     setImageDecision("none");
   }
 
@@ -494,6 +530,23 @@ export default function ProjectConversation() {
     }
     if (photos.some((photo) => !photo.description.trim())) {
       setPhotoError("Add a short description for every project image.");
+      return;
+    }
+    const unscaledPhoto = photos.find(
+      (photo) =>
+        !measurementEvidence.some(
+          (evidence) =>
+            evidence.originalName === photo.file.name &&
+            evidence.hasReference &&
+            evidence.referenceMm &&
+            acceptedScaledPhotoNames.includes(photo.file.name),
+        ),
+    );
+    if (unscaledPhoto) {
+      setPhotoError(
+        `Add and accept a known reference dimension for "${unscaledPhoto.file.name}" before continuing.`,
+      );
+      setScalingPhotoName(unscaledPhoto.file.name);
       return;
     }
     setPhotoError("");
@@ -562,10 +615,22 @@ export default function ProjectConversation() {
 
         {photos.length > 0 ? (
           <div className="mt-5 space-y-4">
-            {photos.map((photo, index) => (
+            {photos.map((photo, index) => {
+              const scaledEvidence = measurementEvidence.find(
+                (evidence) =>
+                  evidence.originalName === photo.file.name &&
+                  evidence.hasReference &&
+                  evidence.referenceMm &&
+                  acceptedScaledPhotoNames.includes(photo.file.name),
+              );
+              return (
               <div
                 key={photo.id}
-                className="rounded-2xl border border-slate-200 bg-slate-50 p-3 sm:p-4"
+                className={`rounded-2xl border-2 p-3 sm:p-4 ${
+                  scaledEvidence
+                    ? "border-emerald-300 bg-emerald-50"
+                    : "border-slate-200 bg-slate-50"
+                }`}
               >
                 <div className="flex gap-3">
                   <Image
@@ -590,6 +655,22 @@ export default function ProjectConversation() {
                     >
                       Remove image
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setScalingPhotoName(photo.file.name);
+                      }}
+                      className="ml-3 mt-2 text-xs font-semibold text-blue-700 underline decoration-blue-300 underline-offset-4 hover:text-blue-900"
+                    >
+                      {scaledEvidence
+                        ? "Edit accepted scale"
+                        : "Scale this image"}
+                    </button>
+                    {scaledEvidence ? (
+                      <span className="ml-3 inline-flex rounded-full bg-emerald-100 px-2 py-1 text-xs font-bold text-emerald-800">
+                        Scale accepted
+                      </span>
+                    ) : null}
                   </div>
                 </div>
                 <label className="mt-3 block text-sm font-medium text-slate-800">
@@ -613,29 +694,104 @@ export default function ProjectConversation() {
                   />
                 </label>
               </div>
-            ))}
+              );
+            })}
           </div>
         ) : null}
 
         {photos.length > 0 ? (
-          <div className="mt-6 border-t border-slate-200 pt-6">
-            <p className="text-xs font-bold uppercase tracking-[0.16em] text-blue-700">
-              Optional image measurement
-            </p>
-            <h5 className="mt-2 text-lg font-bold text-slate-950">
-              Measure something shown in an image
-            </h5>
-            <p className="mt-2 text-sm leading-6 text-slate-600">
-              Choose one of the uploaded images, mark a known reference, and
-              add approximate measurements if they will help explain the
-              project.
-            </p>
-            <div className="mt-4">
-              <PhotoDimensioner
-                ref={dimensionerRef}
-                embedded
-                initialFiles={measurementFiles}
-              />
+          <div
+            className={
+              scalingPhotoName
+                ? "fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-3 backdrop-blur-sm sm:p-6"
+                : "hidden"
+            }
+            role={scalingPhotoName ? "dialog" : undefined}
+            aria-modal={scalingPhotoName ? "true" : undefined}
+            aria-label="Scale project image"
+          >
+            <div className="flex max-h-[94vh] w-full max-w-6xl flex-col overflow-hidden rounded-3xl bg-slate-50 shadow-2xl">
+              <div className="flex items-start justify-between gap-4 border-b border-slate-200 bg-white px-4 py-4 sm:px-6">
+                <div>
+                  <p className="text-xs font-bold uppercase tracking-[0.16em] text-blue-700">
+                    Required image scale
+                  </p>
+                  <h5 className="mt-1 text-lg font-bold text-slate-950">
+                    {scalingPhotoName}
+                  </h5>
+                  <p className="mt-1 text-sm text-slate-600">
+                    Draw a reference line over a feature with a known
+                    real-world size, enter its dimension, and finish scaling
+                    the image.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setScalingPhotoName(null)}
+                  className="inline-flex min-h-10 shrink-0 items-center rounded-full border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Close
+                </button>
+              </div>
+              <div className="overflow-y-auto p-4 sm:p-6">
+                {photos.map((photo) => (
+                  <div
+                    key={photo.id}
+                    className={
+                      scalingPhotoName === photo.file.name ? "" : "hidden"
+                    }
+                  >
+                    <EmbeddedPhotoDimensioner
+                      ref={(handle) => {
+                        if (handle) {
+                          dimensionerRefs.current.set(photo.file.name, handle);
+                        } else {
+                          dimensionerRefs.current.delete(photo.file.name);
+                        }
+                      }}
+                      file={photo.file}
+                      photoName={photo.file.name}
+                      onEvidenceChange={updateMeasurementEvidence}
+                    />
+                  </div>
+                ))}
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-white px-4 py-4 sm:px-6">
+                <p className="text-sm text-slate-600">
+                  {measurementEvidence.some(
+                    (evidence) =>
+                      evidence.originalName === scalingPhotoName &&
+                      evidence.hasReference &&
+                      evidence.referenceMm,
+                  )
+                    ? "This image has a valid scale and is ready to accept."
+                    : "Draw a reference line and enter its known dimension to continue."}
+                </p>
+                <button
+                  type="button"
+                  disabled={
+                    !measurementEvidence.some(
+                      (evidence) =>
+                        evidence.originalName === scalingPhotoName &&
+                        evidence.hasReference &&
+                        evidence.referenceMm,
+                    )
+                  }
+                  onClick={() => {
+                    if (scalingPhotoName) {
+                      setAcceptedScaledPhotoNames((current) =>
+                        current.includes(scalingPhotoName)
+                          ? current
+                          : [...current, scalingPhotoName],
+                      );
+                    }
+                    setScalingPhotoName(null);
+                  }}
+                  className="min-h-11 rounded-full bg-emerald-700 px-5 text-sm font-semibold text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:bg-slate-300"
+                >
+                  Accept image scale
+                </button>
+              </div>
             </div>
           </div>
         ) : null}
@@ -722,6 +878,21 @@ export default function ProjectConversation() {
       setPhotoError("Please describe what is shown in every uploaded photo.");
       return;
     }
+    if (includeCostEstimate) {
+      if (
+        photos.length === 0 ||
+        measurementEvidence.length !== photos.length ||
+        measurementEvidence.some(
+          (photo) => !photo.hasReference || !photo.referenceMm,
+        )
+      ) {
+        setPhotoError(
+          "To request an estimate, every project image needs a known reference dimension. Return to the image panel and calibrate each photo.",
+        );
+        setImageDecision("pending");
+        return;
+      }
+    }
 
     setSendError("");
     setPhotoError("");
@@ -757,6 +928,9 @@ export default function ProjectConversation() {
           includeCostEstimate,
           imageDecision,
           photos: uploadedPhotos,
+          measurementEvidence: includeCostEstimate
+            ? measurementEvidence
+            : [],
           confirmed: true,
         }),
       });
@@ -771,7 +945,11 @@ export default function ProjectConversation() {
       }
 
       try {
-        await dimensionerRef.current?.saveToProject(result.enquiryId);
+        for (const photo of photos) {
+          await dimensionerRefs.current
+            .get(photo.file.name)
+            ?.saveToProject(result.enquiryId);
+        }
       } catch (error) {
         setMeasurementSaveError(
           error instanceof Error
@@ -1276,11 +1454,15 @@ export default function ProjectConversation() {
                                   Include an early cost estimate
                                 </strong>
                                 Optional. BuildSimple will generate a detailed
-                                simple economy UK target cost when it creates the
-                                report. Before pricing, it will compare your
-                                answers with the photo observations and record
-                                any material mismatch. Leave this clear for a
-                                faster report without pricing.
+                                initial UK project estimate when it creates the
+                                report. Every image must have a known
+                                dimension reference. BuildSimple will compare
+                                the evidence, then separate labour and
+                                materials, task durations, and order
+                                quantities. Insufficient detail produces
+                                clearly labelled generic public-reference
+                                guidance. Leave this clear for a faster report
+                                without pricing.
                               </span>
                             </label>
                             <label className="flex cursor-pointer items-start gap-3 rounded-2xl border border-slate-200 bg-white p-4 text-sm leading-6 text-slate-700 shadow-sm transition hover:border-blue-300">

@@ -5,6 +5,7 @@ type CosmosContainers = {
   tenants: Container;
   projects: Container;
   activity: Container;
+  costRecords: Container;
 };
 
 let client: CosmosClient | undefined;
@@ -34,6 +35,9 @@ export function getCosmosContainers(): CosmosContainers {
       tenants: database.container("tenants"),
       projects: database.container("projects"),
       activity: database.container("activity"),
+      costRecords: database.container(
+        process.env.AZURE_COSMOS_COSTS_CONTAINER?.trim() || "costRecords",
+      ),
     };
   }
   return containers;

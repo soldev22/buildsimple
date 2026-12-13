@@ -65,11 +65,30 @@ type SavedEnquiry = {
 
 export type PhotoDimensionerHandle = {
   saveToProject: (enquiryId: string) => Promise<void>;
+  selectPhotoByName: (name: string) => void;
+  addPhotoFile: (file: File) => Promise<void>;
+  openProjectPhoto: (enquiryId: string, name: string) => Promise<void>;
+  getMeasurementEvidence: () => {
+    originalName: string;
+    hasReference: boolean;
+    referenceMm: number | null;
+    measurementCount: number;
+  }[];
 };
 
 type PhotoDimensionerProps = {
   embedded?: boolean;
   initialFiles?: File[];
+  initialFile?: File;
+  initialPhotoName?: string | null;
+  onMeasurementEvidenceChange?: (
+    evidence: {
+      originalName: string;
+      hasReference: boolean;
+      referenceMm: number | null;
+      measurementCount: number;
+    }[],
+  ) => void;
 };
 
 type StoredPhoto = Omit<LocalPhoto, "url" | "file"> & {
@@ -124,7 +143,16 @@ function formatMillimetres(value: number) {
 const PhotoDimensioner = forwardRef<
   PhotoDimensionerHandle,
   PhotoDimensionerProps
->(function PhotoDimensioner({ embedded = false, initialFiles }, ref) {
+>(function PhotoDimensioner(
+  {
+    embedded = false,
+    initialFile,
+    initialFiles,
+    initialPhotoName,
+    onMeasurementEvidenceChange,
+  },
+  ref,
+) {
   const [photos, setPhotos] = useState<LocalPhoto[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [mode, setMode] = useState<DrawingMode>("calibrate");
@@ -143,6 +171,7 @@ const PhotoDimensioner = forwardRef<
   const loadedInitialFiles = useRef<File[]>([]);
   const draftLineRef = useRef<DimensionLine | null>(null);
   const modeRef = useRef<DrawingMode>("calibrate");
+  const evidenceChangeRef = useRef(onMeasurementEvidenceChange);
 
   const selectedPhoto =
     photos.find((photo) => photo.id === selectedId) ?? null;
@@ -155,6 +184,26 @@ const PhotoDimensioner = forwardRef<
       ? calibrationValue / calibrationPixels
       : null;
 
+  useEffect(() => {
+    evidenceChangeRef.current = onMeasurementEvidenceChange;
+  }, [onMeasurementEvidenceChange]);
+
+  useEffect(() => {
+    const evidence = photos.map((photo) => {
+      const referenceMm = Number(photo.calibrationMm);
+      return {
+        originalName: photo.file?.name ?? photo.name,
+        hasReference:
+          Boolean(photo.calibration) &&
+          Number.isFinite(referenceMm) &&
+          referenceMm > 0,
+        referenceMm:
+          Number.isFinite(referenceMm) && referenceMm > 0 ? referenceMm : null,
+        measurementCount: photo.measurements.length,
+      };
+    });
+    evidenceChangeRef.current?.(evidence);
+  }, [photos]);
   useEffect(
     () => () => {
       photoUrls.current.forEach((url) => URL.revokeObjectURL(url));
@@ -162,21 +211,21 @@ const PhotoDimensioner = forwardRef<
     },
     [],
   );
-
   useEffect(() => {
-    if (!embedded || !initialFiles || initialFiles.length === 0) {
+    const files = initialFile
+      ? [initialFile]
+      : initialFiles ?? [];
+    if (!embedded || files.length === 0) {
       return;
     }
     if (
-      initialFiles.length === loadedInitialFiles.current.length &&
-      initialFiles.every(
+      files.length === loadedInitialFiles.current.length &&
+      files.every(
         (file, index) => file === loadedInitialFiles.current[index],
       )
     ) {
       return;
     }
-    const files = initialFiles;
-    loadedInitialFiles.current = files;
     let cancelled = false;
 
     async function loadInitialFiles() {
@@ -186,6 +235,7 @@ const PhotoDimensioner = forwardRef<
           loaded.forEach((photo) => URL.revokeObjectURL(photo.url));
           return;
         }
+        loadedInitialFiles.current = files;
         loaded.forEach((photo) => photoUrls.current.add(photo.url));
         setPhotos(loaded);
         setSelectedId(loaded[0]?.id ?? null);
@@ -205,7 +255,19 @@ const PhotoDimensioner = forwardRef<
     return () => {
       cancelled = true;
     };
-  }, [embedded, initialFiles]);
+  }, [embedded, initialFile, initialFiles]);
+
+  useEffect(() => {
+    if (!initialPhotoName) {
+      return;
+    }
+    const selected = photos.find((photo) => photo.name === initialPhotoName);
+    if (selected) {
+      setSelectedId(selected.id);
+      cancelLine();
+      setDrawingMode("calibrate");
+    }
+  }, [initialPhotoName, photos]);
 
   useEffect(() => {
     async function initializeSession() {
@@ -290,12 +352,14 @@ const PhotoDimensioner = forwardRef<
       if (loaded.length > 0) {
         setError("");
       }
+      return loaded;
     } catch (loadError) {
       setError(
         loadError instanceof Error
           ? loadError.message
           : "The selected photo could not be opened.",
       );
+      return [];
     }
   }
 
@@ -598,10 +662,103 @@ const PhotoDimensioner = forwardRef<
     ref,
     () => ({
       saveToProject: persistProject,
+      selectPhotoByName: (name: string) => {
+        const photo = photos.find((item) => item.name === name);
+        if (photo) {
+          selectPhoto(photo.id);
+        }
+      },
+      addPhotoFile: async (file: File) => {
+        const existing = photos.find((photo) => photo.name === file.name);
+        if (existing) {
+          selectPhoto(existing.id);
+          return;
+        }
+        const loaded = await addPhotoFiles([file]);
+        if (loaded[0]) {
+          selectPhoto(loaded[0].id);
+        }
+      },
+      openProjectPhoto: async (enquiryId: string, name: string) => {
+        const response = await fetch("/api/dimension-projects");
+        const result = (await response.json()) as {
+          projects?: SavedProject[];
+          error?: string;
+        };
+        if (!response.ok || !result.projects) {
+          throw new Error(
+            result.error ?? "Saved measurement projects could not be loaded.",
+          );
+        }
+        const project = result.projects.find(
+          (item) => item.enquiryId === enquiryId,
+        );
+        if (!project) {
+          const enquiryResponse = await fetch(
+            `/api/project-enquiries?id=${encodeURIComponent(enquiryId)}`,
+          );
+          const enquiryResult = (await enquiryResponse.json()) as {
+            enquiry?: {
+              data: {
+                photos: {
+                  originalName: string;
+                  contentType: string;
+                  readUrl: string;
+                }[];
+              };
+            };
+            error?: string;
+          };
+          const sourcePhoto = enquiryResult.enquiry?.data.photos.find(
+            (photo) => photo.originalName === name,
+          );
+          if (!enquiryResponse.ok || !sourcePhoto) {
+            throw new Error(
+              enquiryResult.error ??
+                "That saved image could not be opened for scaling.",
+            );
+          }
+          const imageResponse = await fetch(sourcePhoto.readUrl);
+          if (!imageResponse.ok) {
+            throw new Error("That saved image could not be downloaded for scaling.");
+          }
+          const file = new File(
+            [await imageResponse.blob()],
+            sourcePhoto.originalName,
+            { type: sourcePhoto.contentType },
+          );
+          const loaded = await addPhotoFiles([file]);
+          if (loaded[0]) {
+            selectPhoto(loaded[0].id);
+          }
+          setEnquiryId(enquiryId);
+        } else {
+          await openProject(project.id, name);
+        }
+        if (!document.querySelector("#photo-measurement-editor")) {
+          return;
+        }
+        document
+          .querySelector("#photo-measurement-editor")
+          ?.scrollIntoView({ behavior: "smooth", block: "start" });
+      },
+      getMeasurementEvidence: () =>
+        photos.map((photo) => {
+          const referenceMm = Number(photo.calibrationMm);
+          return {
+            originalName: photo.file?.name ?? photo.name,
+            hasReference: Boolean(photo.calibration),
+            referenceMm:
+              Number.isFinite(referenceMm) && referenceMm > 0
+                ? referenceMm
+                : null,
+            measurementCount: photo.measurements.length,
+          };
+        }),
     }),
   );
 
-  async function openProject(id: string) {
+  async function openProject(id: string, photoName?: string) {
     setCloudMessage("");
     try {
       const response = await fetch(
@@ -629,7 +786,11 @@ const PhotoDimensioner = forwardRef<
         },
       );
       setPhotos(loadedPhotos);
-      setSelectedId(loadedPhotos[0]?.id ?? null);
+      setSelectedId(
+        loadedPhotos.find((photo) => photo.name === photoName)?.id ??
+          loadedPhotos[0]?.id ??
+          null,
+      );
       setProjectId(result.project.id);
       setEnquiryId(result.project.enquiryId);
       setProjectName(result.project.name);
@@ -853,7 +1014,7 @@ const PhotoDimensioner = forwardRef<
     : 3;
 
   return (
-    <div className="space-y-6">
+    <div id="photo-measurement-editor" className="scroll-mt-6 space-y-6">
       {!embedded ? (
       <section className="rounded-3xl border border-blue-100 bg-white p-5 shadow-sm sm:p-7">
         <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
@@ -1045,6 +1206,7 @@ const PhotoDimensioner = forwardRef<
       </section>
       ) : null}
 
+      {!initialPhotoName ? (
       <section className="rounded-3xl border border-blue-100 bg-white p-5 shadow-sm sm:p-7">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
@@ -1097,6 +1259,9 @@ const PhotoDimensioner = forwardRef<
                   <span className="block truncate px-3 py-2 text-xs font-medium text-slate-700">
                     {photo.name}
                   </span>
+                  <span className="block border-t border-slate-200 px-3 py-2 text-xs font-semibold text-blue-700">
+                    Scale this image
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -1114,6 +1279,7 @@ const PhotoDimensioner = forwardRef<
           </div>
         )}
       </section>
+      ) : null}
 
       {selectedPhoto ? (
         <section className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
